@@ -1,0 +1,21 @@
+[package]
+name = "echo_core"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Core Rust engine for Echo voice assistant: fuzzy matching, intent classification, and on-device owner voice lock DSP."
+
+[lib]
+name = "echo_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"

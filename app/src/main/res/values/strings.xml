@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">Echo</string>
+    <string name="tile_label">Echo</string>
+    <string name="widget_label">Echo Voice Assistant</string>
+    <string name="widget_prompt">Tap to speak to Echo</string>
+    <string name="media_listener_label">Echo Media Session Bridge</string>
+    <string name="accessibility_service_label">Echo Screen &amp; Lock Controls</string>
+    <string name="accessibility_service_description">Optional service used only when you ask Echo to take a screenshot or lock your screen. No screen content is ever read or stored.</string>
+
+    <!-- Notification Channels -->
+    <string name="channel_wake_word_name">Wake Word Listening</string>
+    <string name="channel_wake_word_desc">Keeps offline \"Hey Echo\" wake word detection active in the background.</string>
+    <string name="channel_reminders_name">Echo Reminders</string>
+    <string name="channel_reminders_desc">Time and location-based reminders created with Echo.</string>
+
+    <!-- Greetings -->
+    <string name="greeting_morning">Good morning</string>
+    <string name="greeting_afternoon">Good afternoon</string>
+    <string name="greeting_evening">Good evening</string>
+    <string name="greeting_night">Good night</string>
+
+    <!-- States -->
+    <string name="state_idle">Tap the mic or say \"Hey Echo\"</string>
+    <string name="state_listening">Listening…</string>
+    <string name="state_thinking">Thinking…</string>
+    <string name="state_speaking">Speaking…</string>
+
+    <!-- Prompts & Honesty -->
+    <string name="confirm_action_prompt">Please confirm</string>
+    <string name="confirm_yes">Confirm</string>
+    <string name="confirm_cancel">Cancel</string>
+    <string name="permission_required_prefix">Echo needs permission to continue:</string>
+</resources>

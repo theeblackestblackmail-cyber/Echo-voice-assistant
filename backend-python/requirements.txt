@@ -1,0 +1,2 @@
+# Optional dependencies if you extend echo_server.py with Whisper/FastAPI later.
+# By default, echo_server.py uses only the Python 3.11+ standard library.

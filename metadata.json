@@ -1,0 +1,6 @@
+{
+  "name": "Echo — Open-Source Android Voice Assistant",
+  "description": "Lightweight, privacy-first Kotlin & Jetpack Compose voice assistant for Android 14/15 with modular skills, offline SpeechRecognizer/Vosk wake word, interactive simulator, and full Android Studio project export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
