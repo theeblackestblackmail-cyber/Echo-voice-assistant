@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Test Python backend
         run: python3 -m unittest discover -s backend-python -v
@@ -30,30 +30,76 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
       - name: Run Rust core unit tests
-        run: cargo test --manifest-path rust-core/Cargo.toml
+        run: |
+          rustc --version
+          cargo --version
+          cargo test --manifest-path rust-core/Cargo.toml
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: |
+          mkdir -p "$HOME/.cargo/bin"
+          CARGO_NDK_VERSION="4.1.2"
+          TARBALL_URL="https://github.com/bbqsrc/cargo-ndk/releases/download/v${CARGO_NDK_VERSION}/cargo-ndk-x86_64-unknown-linux-gnu-v${CARGO_NDK_VERSION}.tgz"
+          if curl -fsSL "$TARBALL_URL" | tar -xz -C "$HOME/.cargo/bin" --strip-components=1 2>/dev/null && [ -f "$HOME/.cargo/bin/cargo-ndk" ]; then
+            chmod +x "$HOME/.cargo/bin/cargo-ndk"
+          elif curl -fsSL "$TARBALL_URL" | tar -xz -C "$HOME/.cargo/bin" 2>/dev/null && [ -f "$HOME/.cargo/bin/cargo-ndk" ]; then
+            chmod +x "$HOME/.cargo/bin/cargo-ndk"
+          else
+            echo "Prebuilt cargo-ndk download failed; falling back to cargo install..."
+            cargo install cargo-ndk
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/cargo-ndk" --version || cargo ndk --version
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android 35 SDK and NDK components
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using SDK_ROOT=$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          # Accept licenses without tripping SIGPIPE under bash -o pipefail
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          PACKAGES=()
+          [ -d "$SDK_ROOT/platforms/android-35" ] || PACKAGES+=("platforms;android-35")
+          [ -d "$SDK_ROOT/build-tools/35.0.0" ] || PACKAGES+=("build-tools;35.0.0")
+          if [ ! -d "$SDK_ROOT/ndk/27.2.12479018" ]; then
+            PACKAGES+=("ndk;27.2.12479018")
+          fi
+          if [ ${#PACKAGES[@]} -gt 0 ]; then
+            echo "Installing missing SDK packages: ${PACKAGES[*]}"
+            sdkmanager "${PACKAGES[@]}"
+          fi
+
+          NDK_PATH="$SDK_ROOT/ndk/27.2.12479018"
+          if [ ! -d "$NDK_PATH" ]; then
+            NDK_PATH="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          if [ -z "$NDK_PATH" ] || [ ! -d "$NDK_PATH" ]; then
+            echo "::error::Could not locate an installed Android NDK under $SDK_ROOT/ndk"
+            exit 1
+          fi
+          echo "Using NDK_PATH=$NDK_PATH"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
 
       - name: Build Rust native libraries (.so) for Android ABIs
         working-directory: rust-core
         run: |
           cargo ndk \
+            --platform 29 \
             -t armeabi-v7a \
             -t arm64-v8a \
             -t x86_64 \

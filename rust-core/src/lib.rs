@@ -551,10 +551,10 @@ pub extern "system" fn Java_com_echo_assistant_nativecore_EchoRustBridge_nativeB
     .unwrap_or(-1)
 }
 
-#[allow(non_snake_case)]
+#[allow(non_snake_case, unused_mut)]
 #[no_mangle]
 pub extern "system" fn Java_com_echo_assistant_nativecore_EchoRustBridge_nativeExtractVoiceSignature<'local>(
-    env: jni::JNIEnv<'local>,
+    mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
     pcm_array: jni::objects::JShortArray<'local>,
     sample_rate: jni::sys::jint,
@@ -581,10 +581,10 @@ pub extern "system" fn Java_com_echo_assistant_nativecore_EchoRustBridge_nativeE
     .unwrap_or(std::ptr::null_mut())
 }
 
-#[allow(non_snake_case)]
+#[allow(non_snake_case, unused_mut)]
 #[no_mangle]
 pub extern "system" fn Java_com_echo_assistant_nativecore_EchoRustBridge_nativeCosineSimilarity<'local>(
-    env: jni::JNIEnv<'local>,
+    mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
     vec_a: jni::objects::JFloatArray<'local>,
     vec_b: jni::objects::JFloatArray<'local>,
@@ -635,10 +635,10 @@ pub extern "system" fn Java_com_echo_assistant_nativecore_EchoRustBridge_nativeC
     .unwrap_or(std::ptr::null_mut())
 }
 
-#[allow(non_snake_case)]
+#[allow(non_snake_case, unused_mut)]
 #[no_mangle]
 pub extern "system" fn Java_com_echo_assistant_nativecore_EchoRustBridge_nativeVersion<'local>(
-    env: jni::JNIEnv<'local>,
+    mut env: jni::JNIEnv<'local>,
     _class: jni::objects::JClass<'local>,
 ) -> jni::sys::jstring {
     match env.new_string(env!("CARGO_PKG_VERSION")) {
