@@ -150,13 +150,13 @@ class KnowledgeMathSkill @Inject constructor(
             val targetName = m.groupValues[3].trim().lowercase()
             val targetLang = multilingualTranslator.mlKitCodeForName(targetName)
                 ?: return SkillResult(false, "I support translating Spanish, French, German, Italian, Portuguese, Swahili, Arabic, Hindi, Japanese, Korean, Chinese, Russian, Turkish, Dutch, and Polish.")
-            val sourceLang = if (explicitSource.isNotBlank()) {
-                multilingualTranslator.mlKitCodeForName(explicitSource)
-            } else if (targetName == "english") {
-                multilingualTranslator.mlKitCodeForTag(context.speechLanguageTag)
-            } else {
-                multilingualTranslator.mlKitCodeForName("english")
-            } ?: return SkillResult(false, "Pick a source language in Settings or say \"translate '...' from French to English\".")
+            val rawSourceLang: String? = when {
+                explicitSource.isNotBlank() -> multilingualTranslator.mlKitCodeForName(explicitSource)
+                targetName == "english" -> multilingualTranslator.mlKitCodeForTag(context.speechLanguageTag)
+                else -> multilingualTranslator.mlKitCodeForName("english")
+            }
+            val sourceLang: String = rawSourceLang
+                ?: return SkillResult(false, "Pick a source language in Settings or say \"translate '...' from French to English\".")
 
             return multilingualTranslator.translate(phrase, sourceLang, targetLang).fold(
                 onSuccess = { translated ->
