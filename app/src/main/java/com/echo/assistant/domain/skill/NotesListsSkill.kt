@@ -18,8 +18,10 @@ class NotesListsSkill @Inject constructor(
     override val id = "notes_lists"
     override val name = "Notes & Lists"
     override val category = SkillCategory.NOTES_LISTS
-    override val priority = 80
+    override val priority = 88
     override val examples = listOf(
+        "Open notes and start dictating",
+        "Start dictating a random idea",
         "Make a shopping list",
         "Add eggs to my shopping list",
         "Read my shopping list",
@@ -30,10 +32,20 @@ class NotesListsSkill @Inject constructor(
     private val addItemRegex = Regex("""add\s+(.+?)\s+to\s+(?:my\s+)?(.+?)(?:\s+list)?$""", RegexOption.IGNORE_CASE)
     private val readListRegex = Regex("""read\s+(?:my\s+)?(.+?)(?:\s+list)?$""", RegexOption.IGNORE_CASE)
     private val takeNoteRegex = Regex("""(?:take|make|save)\s+(?:a\s+)?note(?::|\s+that|\s+)(.+)$""", RegexOption.IGNORE_CASE)
+    private val dictateRegex = Regex(
+        """(?:open\s+(?:the\s+)?(?:echo(?:\s+app)?\s+)?(?:in\s+(?:the\s+)?)?(?:notes?|wave)(?:\s+(?:part|tab|section))?(?:\s+and)?\s+)?(?:start\s+(?:dictating|transcribing)|dictate(?:\s+a\s+note)?|transcribe(?:\s+(?:this|that))?|record\s+(?:a\s+)?random\s+idea)(?:\s*(?:this|:|,|\.)\s*(.*))?$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val randomIdeaRegex = Regex("""^(?:i\s+(?:just\s+)?had\s+a\s+random\s+idea|random\s+idea)(?:\s*(?::|,|\s)\s*(.*))?$""", RegexOption.IGNORE_CASE)
 
     override fun canHandle(text: String): Boolean {
         val lower = text.lowercase().trim()
-        return makeListRegex.containsMatchIn(lower) ||
+        return dictateRegex.containsMatchIn(lower) ||
+            randomIdeaRegex.containsMatchIn(lower) ||
+            lower == "open wave" ||
+            ((lower.contains("dictat") || lower.contains("transcrib")) &&
+                (lower.contains("note") || lower.contains("echo") || lower.contains("idea") || lower.contains("wave"))) ||
+            makeListRegex.containsMatchIn(lower) ||
             addItemRegex.containsMatchIn(lower) ||
             (lower.startsWith("read ") && lower.contains("list")) ||
             takeNoteRegex.containsMatchIn(lower)
@@ -41,6 +53,37 @@ class NotesListsSkill @Inject constructor(
 
     override suspend fun execute(context: SkillContext, rawText: String): SkillResult {
         val trimmed = rawText.trim()
+
+        // Open Notes tab & start continuous live dictation (Claude-style voice typing)
+        dictateRegex.find(trimmed)?.let { match ->
+            val seed = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            return SkillResult(
+                success = true,
+                spokenText = if (seed.isNotBlank()) "Opening Notes and continuing dictation." else "Opening Notes. Go ahead, I'm typing what you say.",
+                openNotesDictation = true,
+                dictationSeedText = seed
+            )
+        }
+        randomIdeaRegex.find(trimmed)?.let { match ->
+            val seed = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            return SkillResult(
+                success = true,
+                spokenText = "Opening Notes to capture your idea. Start talking whenever you're ready.",
+                openNotesDictation = true,
+                dictationSeedText = seed
+            )
+        }
+        if (trimmed.contains("dictat", ignoreCase = true) &&
+            (trimmed.contains("note", ignoreCase = true) || trimmed.contains("echo", ignoreCase = true))
+        ) {
+            val after = trimmed.substringAfter("dictating", "").trim().trimStart(':', ',', ' ')
+            return SkillResult(
+                success = true,
+                spokenText = "Opening Notes and starting live dictation.",
+                openNotesDictation = true,
+                dictationSeedText = after
+            )
+        }
 
         // Take a note
         takeNoteRegex.find(trimmed)?.let { match ->

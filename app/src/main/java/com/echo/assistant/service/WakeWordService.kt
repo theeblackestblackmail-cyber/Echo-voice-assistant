@@ -38,8 +38,8 @@ import javax.inject.Inject
 
 /**
  * Battery-friendly offline wake-word foreground service using Vosk.
- * Runs on any Android 10–15 device and includes owner voice-lock verification
- * plus compact Now Bar notification controls (Ask, Torch, Pause).
+ * Runs on any Android 9–17 device and includes owner voice-lock verification
+ * plus compact Wave notification controls (Ask, Transcribe, Turn Off).
  */
 @AndroidEntryPoint
 class WakeWordService : Service(), RecognitionListener {
@@ -58,37 +58,39 @@ class WakeWordService : Service(), RecognitionListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                scope.launch { settingsRepository.update { it.copy(wakeWordEnabled = false) } }
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_TOGGLE_TORCH -> {
-                val next = !systemHelper.isFlashlightOn()
-                systemHelper.setFlashlight(next)
-                updateNotification(if (next) "Torch on · Listening for \"$wakePhrase\"" else "Listening offline for \"$wakePhrase\"")
-                return START_STICKY
-            }
+        if (intent?.action == ACTION_STOP) {
+            scope.launch { runCatching { settingsRepository.update { it.copy(wakeWordEnabled = false) } } }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        // Check microphone permission BEFORE startForeground(MICROPHONE) to avoid SecurityException on Android 14+
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            isRunning = false
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         isRunning = true
         createNotificationChannel()
         val notification = buildNotification("Listening offline for \"Hey Echo\"")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        val startedFg = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            updateNotification("Microphone permission needed for background listening.")
+        if (!startedFg) {
+            isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -100,14 +102,14 @@ class WakeWordService : Service(), RecognitionListener {
     private fun startWakeEngine() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
-            val settings = settingsRepository.settingsFlow.first()
+            val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return@launch
             wakePhrase = "hey ${settings.assistantName.lowercase()}"
-            ownerVoiceOnly = settings.ownerVoiceOnly && voiceProfileManager.isEnrolled()
+            ownerVoiceOnly = settings.ownerVoiceOnly && runCatching { voiceProfileManager.isEnrolled() }.getOrDefault(false)
 
             val modelDir = File(filesDir, "vosk-model-small-en-us")
             if (!modelDir.exists()) {
                 val voiceNote = if (ownerVoiceOnly) " (Owner Voice Lock ready)" else ""
-                updateNotification("Standby$voiceNote · Download Vosk model in Settings for offline wake.")
+                updateNotification("Standby$voiceNote · Ready for Wave & wake commands.")
                 return@launch
             }
 
@@ -125,9 +127,9 @@ class WakeWordService : Service(), RecognitionListener {
                 if (settings.batteryFriendlyWakeWord) {
                     while (isActive) {
                         delay(45_000L)
-                        speechService?.setPause(true)
+                        runCatching { speechService?.setPause(true) }
                         delay(350L)
-                        speechService?.setPause(false)
+                        runCatching { speechService?.setPause(false) }
                     }
                 }
             }.onFailure { err ->
@@ -149,7 +151,7 @@ class WakeWordService : Service(), RecognitionListener {
                 putExtra(MainActivity.EXTRA_VERIFY_OWNER_VOICE, ownerVoiceOnly)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            startActivity(launchIntent)
+            runCatching { startActivity(launchIntent) }
         }
     }
 
@@ -160,21 +162,25 @@ class WakeWordService : Service(), RecognitionListener {
     override fun onTimeout() {}
 
     private fun createNotificationChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.channel_wake_word_name),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = getString(R.string.channel_wake_word_desc)
-            setShowBadge(false)
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.channel_wake_word_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.channel_wake_word_desc)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
     }
 
     private fun updateNotification(text: String) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(text))
+        }
     }
 
     private fun buildNotification(contentText: String): Notification {
@@ -184,10 +190,10 @@ class WakeWordService : Service(), RecognitionListener {
             Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_START_LISTENING),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val torchPi = PendingIntent.getService(
+        val wavePi = PendingIntent.getActivity(
             this,
             2,
-            Intent(this, WakeWordService::class.java).setAction(ACTION_TOGGLE_TORCH),
+            Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_WAVE_DICTATE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val stopPi = PendingIntent.getService(
@@ -204,7 +210,7 @@ class WakeWordService : Service(), RecognitionListener {
             .setOnlyAlertOnce(true)
             .setContentIntent(askPi)
             .addAction(0, "Ask", askPi)
-            .addAction(0, "Torch", torchPi)
+            .addAction(0, "Transcribe", wavePi)
             .addAction(0, "Turn Off", stopPi)
             .build()
     }
@@ -229,6 +235,5 @@ class WakeWordService : Service(), RecognitionListener {
         const val CHANNEL_ID = "echo_wake_word_channel"
         const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.echo.assistant.STOP_WAKE_WORD"
-        const val ACTION_TOGGLE_TORCH = "com.echo.assistant.TOGGLE_TORCH"
     }
 }

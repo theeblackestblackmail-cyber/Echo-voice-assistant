@@ -90,12 +90,16 @@ fun RichCardView(
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Bold
                         )
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(card.condition, style = MaterialTheme.typography.bodyMedium)
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp)
+                        ) {
+                            Text(card.condition, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                             Text(
                                 "H ${card.highC.roundToInt()}° · L ${card.lowC.roundToInt()}° · Rain ${card.precipitationChance}%",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2
                             )
                         }
                     }
@@ -206,10 +210,13 @@ fun RichCardView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
                             Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                             Spacer(Modifier.width(8.dp))
-                            Text(card.label, style = MaterialTheme.typography.titleMedium)
+                            Text(card.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                         }
                         IconButton(onClick = { onToggleTimer(card.timerId) }) {
                             Icon(
@@ -265,7 +272,12 @@ fun RichCardView(
                                 .padding(vertical = 3.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
                             Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         }
                     }

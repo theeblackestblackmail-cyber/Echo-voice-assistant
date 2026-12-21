@@ -52,22 +52,39 @@ class EchoQuickSettingsTileService : TileService() {
             val currentlyActive = WakeWordService.isRunning ||
                 runCatching { settingsRepository.settingsFlow.first().wakeWordEnabled }.getOrDefault(false)
             val nextEnabled = !currentlyActive
-            settingsRepository.update { it.copy(wakeWordEnabled = nextEnabled) }
+            val hasMic = ContextCompat.checkSelfPermission(
+                this@EchoQuickSettingsTileService,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-            val svcIntent = Intent(this@EchoQuickSettingsTileService, WakeWordService::class.java)
-            if (nextEnabled) {
-                ContextCompat.startForegroundService(this@EchoQuickSettingsTileService, svcIntent)
+            val effectiveActive = if (nextEnabled && hasMic) {
+                runCatching {
+                    val svcIntent = Intent(this@EchoQuickSettingsTileService, WakeWordService::class.java)
+                    ContextCompat.startForegroundService(this@EchoQuickSettingsTileService, svcIntent)
+                    true
+                }.getOrDefault(false)
             } else {
-                stopService(svcIntent)
+                runCatching {
+                    stopService(Intent(this@EchoQuickSettingsTileService, WakeWordService::class.java))
+                }
+                false
             }
 
-            qsTile?.apply {
-                state = if (nextEnabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                label = if (nextEnabled) "Echo On" else "Echo Off"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    subtitle = if (nextEnabled) "Listening" else "Paused"
+            runCatching { settingsRepository.update { it.copy(wakeWordEnabled = effectiveActive) } }
+
+            runCatching {
+                qsTile?.apply {
+                    state = if (effectiveActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                    label = if (effectiveActive) "Echo On" else "Echo Off"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        subtitle = when {
+                            effectiveActive -> "Listening"
+                            nextEnabled && !hasMic -> "Grant mic"
+                            else -> "Paused"
+                        }
+                    }
+                    updateTile()
                 }
-                updateTile()
             }
         }
     }

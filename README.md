@@ -1,6 +1,6 @@
 # Echo — Open-Source Multi-Language Android Voice Assistant
 
-Echo is a privacy-first, hands-free voice assistant for **any Android phone** (Android 10–15, `minSdk 29`, `targetSdk 35`) — built with a **Rust core engine**, a lightweight **Kotlin + Jetpack Compose** Android shell, and an optional **Python backend**.
+Echo is a privacy-first, hands-free voice assistant for **any Android phone** (Android 9–17, `minSdk 28`, `targetSdk 35`) — built with a **Rust core engine**, a lightweight **Kotlin + Jetpack Compose** Android shell, and an optional **Python backend**.
 
 - **License:** MIT
 - **Accounts / Tracking:** None. Zero analytics, zero ads, zero paid APIs required.

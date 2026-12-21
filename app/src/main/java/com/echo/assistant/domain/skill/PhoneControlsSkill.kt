@@ -2,6 +2,7 @@ package com.echo.assistant.domain.skill
 
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Build
 import android.provider.Settings
 import com.echo.assistant.data.device.DeviceSystemHelper
 import com.echo.assistant.domain.model.EchoSkill
@@ -86,7 +87,11 @@ class PhoneControlsSkill @Inject constructor(
 
         // Settings panels (Android restricts direct Wi-Fi/BT/Airplane/Power-saving switches for apps targeting SDK 29+)
         if (lower.contains("wi-fi") || lower.contains("wifi")) {
-            val action = if (lower.contains("setting")) Settings.ACTION_WIFI_SETTINGS else Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+            val action = if (lower.contains("setting") || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                Settings.ACTION_WIFI_SETTINGS
+            } else {
+                Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+            }
             systemHelper.openSettingsPanel(action)
             return SkillResult(true, "Android reserves direct Wi-Fi toggles for the system, so I opened the Wi-Fi panel.")
         }
@@ -240,10 +245,20 @@ class PhoneControlsSkill @Inject constructor(
             return SkillResult(true, "Opening Settings.")
         }
         if (lower.startsWith("open ")) {
-            val appQuery = rawText.replaceFirst(Regex("""^open\s+""", RegexOption.IGNORE_CASE), "").trim()
+            val rawAfterOpen = rawText.replaceFirst(Regex("""^open\s+""", RegexOption.IGNORE_CASE), "").trim()
+            val compoundSplit = rawAfterOpen.split(Regex("""\s+(?:and|then|,)\s+""", RegexOption.IGNORE_CASE), limit = 2)
+            val appQuery = compoundSplit.first().trim()
+            val followUpAction = compoundSplit.getOrNull(1)?.trim().orEmpty()
             val launched = systemHelper.launchAppByName(appQuery)
             return if (launched != null) {
-                SkillResult(true, "Opening ${launched.label}.")
+                if (followUpAction.isNotBlank()) {
+                    SkillResult(
+                        success = true,
+                        spokenText = "Opening ${launched.label}. For privacy and Android security, I can't read or tap screens inside ${launched.label} automatically, so you can take it from here."
+                    )
+                } else {
+                    SkillResult(true, "Opening ${launched.label}.")
+                }
             } else {
                 SkillResult(false, "I couldn't find an installed app named $appQuery.")
             }

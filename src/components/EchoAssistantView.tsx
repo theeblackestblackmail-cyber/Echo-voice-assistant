@@ -1,10 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   Check,
-  Flashlight,
-  FlashlightOff,
+  FileText,
   Lock,
   Mic,
+  Music,
   Pause,
   Play,
   Send,
@@ -29,6 +29,7 @@ export interface ChatMessage {
   text: string;
   richCard?: SimRichCard;
   undo?: SimUndoAction;
+  detectedTranslation?: string;
 }
 
 interface EchoAssistantViewProps {
@@ -42,14 +43,15 @@ interface EchoAssistantViewProps {
   onRecordHistory: (entry: SimHistoryEntry) => void;
   queuedCommand: string | null;
   onConsumeQueuedCommand: () => void;
+  onOpenNotesDictation: (seedText?: string) => void;
 }
 
 const SUGGESTIONS = [
   'Call Mom',
+  'Open notes and start dictating',
   'Open Spotify and play jazz',
   'Set a timer for 2 minutes',
   "What's the weather in Tokyo?",
-  "Text Sarah I'm on my way",
 ];
 
 function formatTimer(secs: number): string {
@@ -69,6 +71,7 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
   onRecordHistory,
   queuedCommand,
   onConsumeQueuedCommand,
+  onOpenNotesDictation,
 }) => {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [audioLevel, setAudioLevel] = useState(0);
@@ -76,7 +79,6 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
   const [typedInput, setTypedInput] = useState('');
   const [pendingConf, setPendingConf] = useState<PendingConfirmation | null>(null);
   const [pendingFollowUp, setPendingFollowUp] = useState<PendingFollowUp | null>(null);
-  const [mediaPlaying, setMediaPlaying] = useState(false);
 
   // First-run Owner Voice Lock setup state
   const [showEnrollment, setShowEnrollment] = useState(!phoneState.ownerVoiceEnrolled);
@@ -184,6 +186,7 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
         text: out.displayText,
         richCard: out.richCard,
         undo: out.undo,
+        detectedTranslation: out.detectedTranslation,
       },
     ]);
     onRecordHistory({
@@ -193,6 +196,11 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
       timestamp: Date.now(),
     });
     speak(out.spokenText);
+    if (out.openNotesDictation) {
+      window.setTimeout(() => {
+        onOpenNotesDictation(out.dictationSeedText);
+      }, 350);
+    }
   };
 
   // Run routine triggered from Routines tab
@@ -243,7 +251,7 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
         start: () => void;
         stop: () => void;
       };
-      rec.lang = 'en-US';
+      rec.lang = phoneState.languageTag || 'en-US';
       rec.interimResults = true;
       let latest = '';
       rec.onresult = (e) => {
@@ -452,6 +460,11 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
                 style={msg.isUser ? {backgroundColor: accentHex} : undefined}
               >
                 {msg.text}
+                {msg.detectedTranslation && (
+                  <p className="mt-1 text-[11px] opacity-65 italic">
+                    Translated to English: &ldquo;{msg.detectedTranslation}&rdquo;
+                  </p>
+                )}
                 {msg.undo && (
                   <button
                     type="button"
@@ -586,57 +599,50 @@ export const EchoAssistantView: React.FC<EchoAssistantViewProps> = ({
         </div>
       )}
 
-      {/* Live Now Bar Pill */}
+      {/* Wave Floating Pill (Ask, Transcribe to Notes, Song ID) */}
       {phoneState.nowBarEnabled && (
         <div className="mb-3.5 flex justify-center">
-          <div className={`${glassClass} rounded-full px-3 py-1.5 inline-flex items-center gap-2.5`}>
+          <div className={`${glassClass} rounded-full px-3 py-1.5 inline-flex items-center gap-2 max-w-full`}>
             <button
               type="button"
               onClick={toggleMic}
-              className="w-7 h-7 rounded-full text-white inline-flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+              className="w-7 h-7 rounded-full text-white inline-flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
               style={{background: `linear-gradient(135deg, ${accentHex}, ${secondaryHex})`}}
-              aria-label="Ask Echo from Now Bar"
+              aria-label="Ask Echo from Wave"
             >
               <Mic className="w-3.5 h-3.5" />
             </button>
 
-            <span className="text-xs font-medium whitespace-nowrap pr-0.5">
+            <span className="text-xs font-semibold whitespace-nowrap pr-0.5">
               {activeTimer ? (
-                <span className="font-mono tabular-nums font-semibold">
+                <span className="font-mono tabular-nums">
                   {formatTimer(activeTimer.remainingSeconds)}
                 </span>
-              ) : mediaPlaying ? (
-                'Playing'
               ) : (
-                'Now Bar'
+                'Wave'
               )}
             </span>
 
-            <div className={`h-3.5 w-px ${darkTheme ? 'bg-white/15' : 'bg-slate-900/15'}`} />
+            <div className={`h-3.5 w-px shrink-0 ${darkTheme ? 'bg-white/15' : 'bg-slate-900/15'}`} />
 
             <button
               type="button"
-              onClick={() => setMediaPlaying((p) => !p)}
-              className="p-1.5 rounded-full opacity-85 hover:opacity-100 cursor-pointer"
-              aria-label={mediaPlaying ? 'Pause media' : 'Play media'}
+              onClick={() => onOpenNotesDictation()}
+              className="px-2 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 opacity-85 hover:opacity-100 cursor-pointer whitespace-nowrap"
+              aria-label="Transcribe to Notes with Wave"
             >
-              {mediaPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <FileText className="w-3.5 h-3.5" />
+              Transcribe
             </button>
 
             <button
               type="button"
-              onClick={() =>
-                setPhoneState((prev) => ({...prev, flashlightOn: !prev.flashlightOn}))
-              }
-              className="p-1.5 rounded-full cursor-pointer transition-colors"
-              style={phoneState.flashlightOn ? {color: accentHex} : undefined}
-              aria-label="Toggle torch from Now Bar"
+              onClick={() => void handleCommand('What song is playing?')}
+              className="px-2 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 opacity-85 hover:opacity-100 cursor-pointer whitespace-nowrap"
+              aria-label="Identify playing song with Wave"
             >
-              {phoneState.flashlightOn ? (
-                <Flashlight className="w-3.5 h-3.5" />
-              ) : (
-                <FlashlightOff className="w-3.5 h-3.5 opacity-65" />
-              )}
+              <Music className="w-3.5 h-3.5" />
+              Song ID
             </button>
           </div>
         </div>

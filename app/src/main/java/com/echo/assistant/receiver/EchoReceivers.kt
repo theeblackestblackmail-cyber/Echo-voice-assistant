@@ -49,6 +49,11 @@ class BootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (!hasMic) return@runCatching
                 val settings = settingsRepository.settingsFlow.first()
                 if (settings.startOnBoot && settings.wakeWordEnabled) {
                     val svcIntent = Intent(context, WakeWordService::class.java)
@@ -61,32 +66,34 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 private fun showReminderNotification(context: Context, id: Int, title: String, body: String) {
-    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    val channelId = "echo_reminders_channel"
-    val channel = NotificationChannel(
-        channelId,
-        context.getString(R.string.channel_reminders_name),
-        NotificationManager.IMPORTANCE_HIGH
-    ).apply {
-        description = context.getString(R.string.channel_reminders_desc)
+    runCatching {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "echo_reminders_channel"
+        val channel = NotificationChannel(
+            channelId,
+            context.getString(R.string.channel_reminders_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = context.getString(R.string.channel_reminders_desc)
+        }
+        nm.createNotificationChannel(channel)
+
+        val pi = PendingIntent.getActivity(
+            context,
+            id,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_echo_mic)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pi)
+            .build()
+
+        nm.notify(id, notification)
     }
-    nm.createNotificationChannel(channel)
-
-    val pi = PendingIntent.getActivity(
-        context,
-        id,
-        Intent(context, MainActivity::class.java),
-        PendingIntent.FLAG_IMMUTABLE
-    )
-
-    val notification = NotificationCompat.Builder(context, channelId)
-        .setSmallIcon(R.drawable.ic_echo_mic)
-        .setContentTitle(title)
-        .setContentText(body)
-        .setAutoCancel(true)
-        .setPriority(NotificationCompat.PRIORITY_HIGH)
-        .setContentIntent(pi)
-        .build()
-
-    nm.notify(id, notification)
 }

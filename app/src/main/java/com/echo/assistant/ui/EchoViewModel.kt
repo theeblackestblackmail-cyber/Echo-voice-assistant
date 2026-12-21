@@ -27,6 +27,8 @@ import com.echo.assistant.domain.model.SkillContext
 import com.echo.assistant.domain.model.UndoAction
 import com.echo.assistant.domain.model.VoiceState
 import com.echo.assistant.domain.parser.IntentRouter
+import com.echo.assistant.domain.parser.MultilingualTranslator
+import com.echo.assistant.domain.parser.SupportedLanguage
 import com.echo.assistant.service.FloatingOrbService
 import com.echo.assistant.service.WakeWordService
 import com.echo.assistant.voice.OwnerVoiceProfileManager
@@ -57,13 +59,18 @@ data class EchoUiState(
     val routines: List<RoutineEntity> = emptyList(),
     val history: List<HistoryEntity> = emptyList(),
     val reminders: List<ReminderEntity> = emptyList(),
-    val availableVoices: List<Voice> = emptyList()
+    val availableVoices: List<Voice> = emptyList(),
+    val isDictating: Boolean = false,
+    val dictationText: String = "",
+    val dictationPartial: String = "",
+    val pendingOpenNotesDictation: Boolean = false
 )
 
 @HiltViewModel
 class EchoViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val intentRouter: IntentRouter,
+    private val multilingualTranslator: MultilingualTranslator,
     private val speechAndTts: SpeechAndTtsManager,
     private val voiceProfileManager: OwnerVoiceProfileManager,
     private val settingsRepository: SettingsRepository,
@@ -80,6 +87,11 @@ class EchoViewModel @Inject constructor(
     private val _pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
     private val _pendingFollowUp = MutableStateFlow<PendingFollowUp?>(null)
     private val _showHelpSheet = MutableStateFlow(false)
+    private val _dictationText = MutableStateFlow("")
+    private val _dictationPartial = MutableStateFlow("")
+    private val _pendingOpenNotesDictation = MutableStateFlow(false)
+
+    val supportedLanguages: List<SupportedLanguage> get() = multilingualTranslator.supportedLanguages
 
     val uiState: StateFlow<EchoUiState> = combine(
         _voiceState,
@@ -94,7 +106,11 @@ class EchoViewModel @Inject constructor(
         routineDao.observeAll(),
         historyDao.observeRecent(),
         reminderDao.observeAll(),
-        speechAndTts.availableVoices
+        speechAndTts.availableVoices,
+        speechAndTts.isDictating,
+        _dictationText,
+        _dictationPartial,
+        _pendingOpenNotesDictation
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         EchoUiState(
@@ -110,7 +126,11 @@ class EchoViewModel @Inject constructor(
             routines = values[9] as List<RoutineEntity>,
             history = values[10] as List<HistoryEntity>,
             reminders = values[11] as List<ReminderEntity>,
-            availableVoices = values[12] as List<Voice>
+            availableVoices = values[12] as List<Voice>,
+            isDictating = values[13] as Boolean,
+            dictationText = values[14] as String,
+            dictationPartial = values[15] as String,
+            pendingOpenNotesDictation = values[16] as Boolean
         )
     }.stateIn(
         scope = viewModelScope,
@@ -202,6 +222,8 @@ class EchoViewModel @Inject constructor(
                 assistantName = state.settings.assistantName,
                 userName = state.settings.userName,
                 homeAddress = state.settings.homeAddress,
+                speechLanguageTag = state.settings.languageTag,
+                autoTranslateCommands = state.settings.autoTranslateCommands,
                 smartModeEnabled = state.settings.smartModeEnabled,
                 smartApiKey = state.settings.smartApiKey,
                 smartApiEndpoint = state.settings.smartApiEndpoint,
@@ -220,13 +242,21 @@ class EchoViewModel @Inject constructor(
             if (result.openSheetHelp) {
                 _showHelpSheet.value = true
             }
+            if (result.openNotesDictation) {
+                if (result.dictationSeedText.isNotBlank()) {
+                    val cur = _dictationText.value.trim()
+                    _dictationText.value = if (cur.isBlank()) result.dictationSeedText else "$cur ${result.dictationSeedText}"
+                }
+                _pendingOpenNotesDictation.value = true
+            }
 
             appendAssistantMessage(
                 text = result.displayText,
                 richCard = result.richCard,
                 isError = !result.success,
                 undoAction = result.undoAction,
-                missingPermissions = result.missingPermissions
+                missingPermissions = result.missingPermissions,
+                detectedTranslation = result.detectedTranslation
             )
 
             historyDao.insert(
@@ -385,12 +415,49 @@ class EchoViewModel @Inject constructor(
         _pendingFollowUp.value = null
     }
 
+    fun startNotesDictation() {
+        val lang = uiState.value.settings.languageTag
+        _voiceState.value = VoiceState.IDLE
+        speechAndTts.startDictation(
+            languageTag = lang,
+            onPartial = { partial ->
+                _dictationPartial.value = partial
+            },
+            onFinalChunk = { chunk ->
+                val cur = _dictationText.value.trim()
+                _dictationText.value = if (cur.isBlank()) chunk else "$cur $chunk"
+            },
+            onError = { msg ->
+                appendAssistantMessage(msg, isError = true)
+            }
+        )
+    }
+
+    fun stopNotesDictation() {
+        speechAndTts.stopDictation()
+        _dictationPartial.value = ""
+    }
+
+    fun updateDictationText(text: String) {
+        _dictationText.value = text
+    }
+
+    fun clearDictationText() {
+        _dictationText.value = ""
+        _dictationPartial.value = ""
+    }
+
+    fun consumeOpenNotesDictation() {
+        _pendingOpenNotesDictation.value = false
+    }
+
     private fun appendAssistantMessage(
         text: String,
         richCard: RichCard? = null,
         isError: Boolean = false,
         undoAction: UndoAction? = null,
-        missingPermissions: List<String> = emptyList()
+        missingPermissions: List<String> = emptyList(),
+        detectedTranslation: String? = null
     ) {
         _messages.value = _messages.value + ConversationMessage(
             id = UUID.randomUUID().toString(),
@@ -399,7 +466,8 @@ class EchoViewModel @Inject constructor(
             richCard = richCard,
             isError = isError,
             undoAction = undoAction,
-            missingPermissions = missingPermissions
+            missingPermissions = missingPermissions,
+            detectedTranslation = detectedTranslation
         )
     }
 

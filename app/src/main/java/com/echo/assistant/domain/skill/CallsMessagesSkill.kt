@@ -19,7 +19,7 @@ class CallsMessagesSkill @Inject constructor(
     override val id = "calls_messages"
     override val name = "Calls & Messages"
     override val category = SkillCategory.CALLS_MESSAGES
-    override val priority = 80
+    override val priority = 85
     override val examples = listOf(
         "Call Mom",
         "Call 555 0123",
@@ -35,6 +35,10 @@ class CallsMessagesSkill @Inject constructor(
     )
 
     private val callRegex = Regex("""^(?:please\s+)?(?:call|dial|phone|ring)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val openPhoneAndCallRegex = Regex(
+        """^open\s+(?:the\s+|my\s+)?(?:phone|dialer|contacts)(?:\s+app)?\s+(?:and\s+|then\s+)(?:search(?:\s+for)?\s+|find\s+|look\s+up\s+)?(?:(.+?)\s+and\s+(?:call|dial|ring)(?:\s+(?:them|him|her))?|(?:call|dial|ring)\s+(.+))$""",
+        RegexOption.IGNORE_CASE
+    )
     private val smsRegex = Regex("""^(?:send\s+(?:a\s+)?(?:text|sms|message)\s+to|text|sms|message)\s+([a-zA-Z0-9\s]+?)(?:\s+(?:saying|that|:)\s*|\s+)(.+)$""", RegexOption.IGNORE_CASE)
     private val whatsappRegex = Regex("""^whatsapp\s+([a-zA-Z\s]+?)(?::|\s+saying|\s+that|\s+)(.+)$""", RegexOption.IGNORE_CASE)
     private val emailRegex = Regex("""^(?:send\s+(?:an?\s+)?email\s+to|email)\s+([a-zA-Z\s]+?)(?:\s+about\s+(.+))?$""", RegexOption.IGNORE_CASE)
@@ -44,6 +48,7 @@ class CallsMessagesSkill @Inject constructor(
         return lower.startsWith("call ") ||
             lower == "call" ||
             lower.startsWith("dial ") ||
+            openPhoneAndCallRegex.matches(text.trim()) ||
             lower.contains("redial") ||
             lower.contains("missed call") ||
             lower.contains("who called me") ||
@@ -241,6 +246,12 @@ class CallsMessagesSkill @Inject constructor(
             val phone = contact.phoneNumber
                 ?: return SkillResult(false, "${contact.name} doesn't have a phone number.")
             return confirmAndSendSms(contact.name, phone, body)
+        }
+
+        // Compound: "open the phone app and search Enoch and call him" / "open phone and call Enoch"
+        openPhoneAndCallRegex.matchEntire(rawText.trim())?.let { match ->
+            val target = match.groupValues[1].ifBlank { match.groupValues[2] }.trim()
+            return handleCallTarget(target)
         }
 
         // Direct call

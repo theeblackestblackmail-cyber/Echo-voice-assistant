@@ -35,6 +35,7 @@ data class EchoSettings(
     val ttsPitch: Float = 1.0f,
     val ttsVoiceName: String = "",
     val languageTag: String = "en-US",
+    val autoTranslateCommands: Boolean = true,
     val smartModeEnabled: Boolean = false,
     val smartApiKey: String = "",
     val smartApiEndpoint: String = "https://generativelanguage.googleapis.com/v1beta/models",
@@ -65,6 +66,7 @@ class SettingsRepository @Inject constructor(
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
         val TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         val LANGUAGE_TAG = stringPreferencesKey("language_tag")
+        val AUTO_TRANSLATE_COMMANDS = booleanPreferencesKey("auto_translate_commands")
         val SMART_MODE_ENABLED = booleanPreferencesKey("smart_mode_enabled")
         val SMART_API_KEY = stringPreferencesKey("smart_api_key")
         val SMART_API_ENDPOINT = stringPreferencesKey("smart_api_endpoint")
@@ -91,6 +93,7 @@ class SettingsRepository @Inject constructor(
         ttsPitch = prefs[Keys.TTS_PITCH] ?: 1.0f,
         ttsVoiceName = prefs[Keys.TTS_VOICE_NAME] ?: "",
         languageTag = prefs[Keys.LANGUAGE_TAG] ?: "en-US",
+        autoTranslateCommands = prefs[Keys.AUTO_TRANSLATE_COMMANDS] ?: true,
         smartModeEnabled = prefs[Keys.SMART_MODE_ENABLED] ?: false,
         smartApiKey = prefs[Keys.SMART_API_KEY] ?: "",
         smartApiEndpoint = prefs[Keys.SMART_API_ENDPOINT]
@@ -124,6 +127,7 @@ class SettingsRepository @Inject constructor(
             prefs[Keys.TTS_PITCH] = updated.ttsPitch
             prefs[Keys.TTS_VOICE_NAME] = updated.ttsVoiceName
             prefs[Keys.LANGUAGE_TAG] = updated.languageTag
+            prefs[Keys.AUTO_TRANSLATE_COMMANDS] = updated.autoTranslateCommands
             prefs[Keys.SMART_MODE_ENABLED] = updated.smartModeEnabled
             prefs[Keys.SMART_API_KEY] = updated.smartApiKey
             prefs[Keys.SMART_API_ENDPOINT] = updated.smartApiEndpoint

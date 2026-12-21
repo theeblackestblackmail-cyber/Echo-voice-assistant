@@ -42,12 +42,39 @@ export interface SimPhoneState {
   nowBarEnabled: boolean;
   accentColorHex: string;
   ttsRate: number;
+  languageTag: string;
+  autoTranslateCommands: boolean;
   smartModeEnabled: boolean;
   smartApiKey: string;
   smartEndpoint: string;
   notes: SimNote[];
   routines: SimRoutine[];
 }
+
+export const ECHO_ACTION_DICTATE_NOTES = '@DICTATE_NOTES';
+
+export interface SupportedLanguage {
+  tag: string;
+  label: string;
+}
+
+export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
+  { tag: 'en-US', label: 'English (US)' },
+  { tag: 'en-GB', label: 'English (UK)' },
+  { tag: 'es-ES', label: 'Spanish' },
+  { tag: 'fr-FR', label: 'French' },
+  { tag: 'de-DE', label: 'German' },
+  { tag: 'pt-BR', label: 'Portuguese' },
+  { tag: 'it-IT', label: 'Italian' },
+  { tag: 'sw-KE', label: 'Swahili' },
+  { tag: 'ar-SA', label: 'Arabic' },
+  { tag: 'hi-IN', label: 'Hindi' },
+  { tag: 'zh-CN', label: 'Chinese' },
+  { tag: 'ja-JP', label: 'Japanese' },
+  { tag: 'ko-KR', label: 'Korean' },
+  { tag: 'ru-RU', label: 'Russian' },
+  { tag: 'tr-TR', label: 'Turkish' },
+];
 
 export type SimRichCard =
   | {
@@ -94,6 +121,9 @@ export interface EngineOutput {
   pendingFollowUp?: PendingFollowUp;
   undo?: SimUndoAction;
   openCheatSheet?: boolean;
+  openNotesDictation?: boolean;
+  dictationSeedText?: string;
+  detectedTranslation?: string;
 }
 
 const CONTACTS = [
@@ -107,7 +137,12 @@ const CONTACTS = [
 const INSTALLED_APPS = [
   'Spotify',
   'YouTube Music',
+  'YouTube',
   'WhatsApp',
+  'Snapchat',
+  'Instagram',
+  'TikTok',
+  'Telegram',
   'Google Maps',
   'Notes',
   'Clock',
@@ -116,6 +151,51 @@ const INSTALLED_APPS = [
   'Files',
   'Settings',
 ];
+
+function quickTranslateToEnglish(raw: string): string | null {
+  const t = raw.trim();
+  const lower = t.toLowerCase();
+  const prefixes: Array<[string, string]> = [
+    // Spanish
+    ['llama a ', 'call '],
+    ['llamar a ', 'call '],
+    ['abre ', 'open '],
+    ['abrir ', 'open '],
+    ['pon una alarma', 'set an alarm'],
+    ['toma una nota ', 'take a note: '],
+    ['toma una nota:', 'take a note:'],
+    // French
+    ['appelle ', 'call '],
+    ['appeler ', 'call '],
+    ['ouvre ', 'open '],
+    ['ouvrir ', 'open '],
+    ['prends une note ', 'take a note: '],
+    // German
+    ['ruf ', 'call '],
+    ['öffne ', 'open '],
+    ['oeffne ', 'open '],
+    ['mach eine notiz ', 'take a note: '],
+    // Portuguese
+    ['ligar para ', 'call '],
+    ['liga para ', 'call '],
+    ['abra ', 'open '],
+    // Italian
+    ['chiama ', 'call '],
+    ['apri ', 'open '],
+    // Swahili
+    ['fungua ', 'open '],
+    ['piga simu ', 'call '],
+    ['piga ', 'call '],
+    ['andika dokezo ', 'take a note: '],
+    ['anza kuandika ', 'start dictating '],
+  ];
+  for (const [src, dst] of prefixes) {
+    if (lower.startsWith(src)) {
+      return dst + t.slice(src.length);
+    }
+  }
+  return null;
+}
 
 function normalize(s: string): string {
   return s
@@ -186,29 +266,55 @@ export async function runEchoCommand(
     }
   }
 
-  // Routines
-  const matchedRoutine = fuzzyFind(text, state.routines, (r) => r.triggerPhrase, 0.82);
+  // Auto-translate non-English command prefixes to English when enabled
+  let effectiveText = text;
+  let detectedTranslation: string | undefined;
+  if (state.autoTranslateCommands) {
+    const normalized = quickTranslateToEnglish(text);
+    if (normalized) {
+      effectiveText = normalized;
+      detectedTranslation = normalized;
+    }
+  }
+
+  // Custom commands / routines (fuzzy threshold matches Android)
+  const matchedRoutine = fuzzyFind(effectiveText, state.routines, (r) => r.triggerPhrase, 0.72);
   if (matchedRoutine) {
     let cur = state;
     const speeches: string[] = [];
     let firstCard: SimRichCard | undefined;
+    let shouldDictate = false;
     for (const step of matchedRoutine.steps) {
+      const stepLower = step.trim().toLowerCase();
+      if (
+        step.trim() === ECHO_ACTION_DICTATE_NOTES ||
+        stepLower.includes('start dictating') ||
+        (stepLower.includes('open notes') && stepLower.includes('dictat'))
+      ) {
+        shouldDictate = true;
+        speeches.push('Opening Notes and starting live dictation.');
+        continue;
+      }
       const res = await runSingleCommand(step, cur);
       cur = res.nextState;
       speeches.push(res.spokenText);
       if (!firstCard && res.richCard) firstCard = res.richCard;
+      if (res.openNotesDictation) shouldDictate = true;
     }
     const combined = speeches.join(' ');
     return {
       success: true,
       spokenText: combined,
-      displayText: `Routine "${matchedRoutine.name}": ${combined}`,
+      displayText: `Command "${matchedRoutine.name}": ${combined}`,
       nextState: cur,
       richCard: firstCard,
+      openNotesDictation: shouldDictate || undefined,
+      detectedTranslation,
     };
   }
 
-  return runSingleCommand(text, state);
+  const out = await runSingleCommand(effectiveText, state);
+  return detectedTranslation ? { ...out, detectedTranslation } : out;
 }
 
 async function runSingleCommand(rawText: string, state: SimPhoneState): Promise<EngineOutput> {
@@ -235,6 +341,17 @@ async function runSingleCommand(rawText: string, state: SimPhoneState): Promise<
       nextState: state,
       pendingFollowUp: { slot: 'callee', prompt: 'Who should I call?', originalText: 'call' },
     };
+  }
+
+  // Compound: "open the phone app and search <name> and call" / "open phone and call <name>"
+  const openPhoneAndCallMatch = text.match(
+    /^open\s+(?:the\s+|my\s+)?(?:phone|dialer|contacts)(?:\s+app)?\s+(?:and\s+|then\s+)(?:search(?:\s+for)?\s+|find\s+|look\s+up\s+)?(?:(.+?)\s+and\s+(?:call|dial|ring)(?:\s+(?:them|him|her))?|(?:call|dial|ring)\s+(.+))$/i
+  );
+  if (openPhoneAndCallMatch) {
+    const target = (openPhoneAndCallMatch[1] || openPhoneAndCallMatch[2] || '').trim();
+    if (target) {
+      return runSingleCommand(`call ${target}`, state);
+    }
   }
 
   // Call target
@@ -411,21 +528,63 @@ async function runSingleCommand(rawText: string, state: SimPhoneState): Promise<
   if (lower.includes('phone model') || lower.includes('android version')) {
     return {
       success: true,
-      spokenText: 'Running Echo on Android 15 (API 35).',
-      displayText: 'Android 15 (SDK 35) · Compatible with Android 10–15',
+      spokenText: 'Echo supports Android 9 through Android 17.',
+      displayText: 'Compatible with Android 9–17 (minSdk 28 · targetSdk 35)',
       nextState: state,
       richCard: {
         type: 'status',
-        title: 'Device Info',
+        title: 'Device Compatibility',
         metrics: [
-          ['Platform', 'Android (Generic)'],
-          ['OS Version', 'Android 15 (API 35)'],
+          ['Platform', 'Any Android Phone'],
+          ['OS Support', 'Android 9–17 (API 28+)'],
         ],
       },
     };
   }
 
-  // Open app (also handle "open spotify and play ...")
+  // Wave Song ID (honest: audio fingerprinting requires Shazam / Google Sound Search on Android)
+  if (
+    lower.includes('what song is') ||
+    lower.includes('which song is') ||
+    lower.includes('identify this song') ||
+    lower.includes('identify the song') ||
+    lower.includes('recognize this song') ||
+    (lower.includes('wave') && (lower.includes('song') || lower.includes('music') || lower.includes('listen')))
+  ) {
+    return {
+      success: true,
+      spokenText:
+        'On Android, Wave hands off directly to Shazam or Google Sound Search to identify the playing song. The browser preview does not include audio-fingerprint song matching.',
+      displayText:
+        'Wave Song ID works on the Android APK by launching Shazam or Google Sound Search if installed. Audio-fingerprint matching is not bundled in the browser preview.',
+      nextState: state,
+    };
+  }
+
+  // Open notes & start live dictation (Wave / Claude-style composer)
+  const dictateRegex =
+    /(?:open\s+(?:the\s+)?(?:echo\s+app\s+(?:in\s+)?(?:the\s+)?)?(?:notes?|wave)(?:\s+(?:part|tab|section))?\s+(?:and\s+)?(?:start\s+)?(?:dictat(?:e|ing)|transcrib(?:e|ing)|record(?:ing)?)(?:\s+(?:this|that))?|(?:start\s+)?(?:dictat(?:e|ing)|transcrib(?:e|ing))(?:\s+in\s+(?:notes?|wave))?(?:\s+(?:this|that))?)(?:\s*[:,-]\s*(.+))?$/i;
+  const dictateMatch = text.match(dictateRegex);
+  if (
+    dictateMatch ||
+    lower === 'open wave' ||
+    ((lower.includes('dictat') || lower.includes('transcrib')) &&
+      (lower.includes('note') || lower.includes('echo') || lower.includes('idea') || lower.includes('wave')))
+  ) {
+    const seed = dictateMatch?.[1]?.trim() || '';
+    return {
+      success: true,
+      spokenText: 'Opening Wave transcription in Notes. Go ahead, I am listening.',
+      displayText: seed
+        ? `Opened Wave transcription with: "${seed}"`
+        : 'Opened Wave live voice transcription in Notes.',
+      nextState: state,
+      openNotesDictation: true,
+      dictationSeedText: seed || undefined,
+    };
+  }
+
+  // Open app (also handle "open spotify and play ..." and compound "open snapchat and show me ...")
   const openAndPlayMatch = text.match(/^open\s+([a-zA-Z0-9\s]+?)\s+and\s+play\s+(.+)$/i);
   if (openAndPlayMatch) {
     const appQuery = openAndPlayMatch[1].trim();
@@ -439,9 +598,21 @@ async function runSingleCommand(rawText: string, state: SimPhoneState): Promise<
     };
   }
   if (lower.startsWith('open ')) {
-    const query = text.replace(/^open\s+/i, '').trim();
-    const app = fuzzyFind(query, INSTALLED_APPS, (a) => a);
+    const rawQuery = text.replace(/^open\s+/i, '').trim();
+    const compoundMatch = rawQuery.match(/^(.+?)\s+(?:and|then|,)\s+(.+)$/i);
+    const appQuery = compoundMatch ? compoundMatch[1].trim() : rawQuery;
+    const followAction = compoundMatch ? compoundMatch[2].trim() : '';
+    const app = fuzzyFind(appQuery, INSTALLED_APPS, (a) => a);
     if (app) {
+      if (followAction) {
+        const msg = `Opening ${app}. For privacy and security, Android does not let voice assistants automatically read or tap inside ${app} (like "${followAction}").`;
+        return {
+          success: true,
+          spokenText: `Opening ${app}. I cannot automatically tap or read inside ${app} for privacy reasons.`,
+          displayText: msg,
+          nextState: state,
+        };
+      }
       return {
         success: true,
         spokenText: `Opening ${app}.`,
@@ -451,8 +622,8 @@ async function runSingleCommand(rawText: string, state: SimPhoneState): Promise<
     }
     return {
       success: false,
-      spokenText: `I couldn't find an app named ${query}.`,
-      displayText: `I couldn't find an app named "${query}".`,
+      spokenText: `I couldn't find an app named ${appQuery}.`,
+      displayText: `I couldn't find an app named "${appQuery}".`,
       nextState: state,
     };
   }

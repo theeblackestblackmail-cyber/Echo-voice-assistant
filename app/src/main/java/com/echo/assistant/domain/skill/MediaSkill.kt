@@ -48,17 +48,28 @@ class MediaSkill @Inject constructor(
             lower.contains("volume up") ||
             lower.contains("volume down") ||
             lower.contains("what song is this") ||
-            lower.contains("identify this song")
+            lower.contains("what song is playing") ||
+            lower.contains("which song is playing") ||
+            lower.contains("identify this song") ||
+            lower.contains("identify the song") ||
+            lower.contains("recognize this song") ||
+            (lower.contains("wave") && (lower.contains("song") || lower.contains("music") || lower.contains("listen")))
     }
 
     override suspend fun execute(context: SkillContext, rawText: String): SkillResult {
         val lower = rawText.lowercase().trim()
 
-        if (lower.contains("what song is this") || lower.contains("identify this song")) {
+        if (lower.contains("what song is") ||
+            lower.contains("which song is") ||
+            lower.contains("identify this song") ||
+            lower.contains("identify the song") ||
+            lower.contains("recognize this song") ||
+            (lower.contains("wave") && (lower.contains("song") || lower.contains("music") || lower.contains("listen")))
+        ) {
             val shazamPkg = "com.shazam.android"
             if (systemHelper.isPackageInstalled(shazamPkg)) {
                 systemHelper.launchAppByName("Shazam")
-                return SkillResult(true, "Opening Shazam to listen to the song.")
+                return SkillResult(true, "Opening Shazam to identify the song playing nearby.")
             }
             val googleSound = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -66,7 +77,11 @@ class MediaSkill @Inject constructor(
             val ok = runCatching { this.context.startActivity(googleSound); true }.getOrDefault(false)
             return SkillResult(
                 success = ok,
-                spokenText = if (ok) "Opening song recognition." else "Install Shazam or Google App to identify songs playing nearby."
+                spokenText = if (ok) {
+                    "Listening for the song with your phone's built-in Sound Search."
+                } else {
+                    "Install Google App or Shazam so Wave can identify songs playing nearby."
+                }
             )
         }
 

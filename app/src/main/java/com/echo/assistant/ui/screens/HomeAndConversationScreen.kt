@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -64,6 +65,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.echo.assistant.domain.model.SkillCategory
@@ -80,6 +83,7 @@ fun HomeAndConversationScreen(
     state: EchoUiState,
     viewModel: EchoViewModel,
     skillCatalog: List<Pair<SkillCategory, List<String>>>,
+    bottomClearance: Dp = 96.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -122,86 +126,107 @@ fun HomeAndConversationScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        // Greeting header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "${timeGreeting()}, ${state.settings.userName}",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = when (state.voiceState) {
-                        VoiceState.IDLE -> "Ready on device"
-                        VoiceState.LISTENING -> "Listening…"
-                        VoiceState.THINKING -> "Processing…"
-                        VoiceState.SPEAKING -> "Speaking…"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-            IconButton(onClick = { viewModel.setHelpSheetVisible(true) }) {
-                Icon(Icons.Rounded.HelpOutline, contentDescription = "Command cheat sheet")
-            }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isCompactWidth = maxWidth < 360.dp
+        val isShortHeight = maxHeight < 680.dp
+        val horizPad = if (isCompactWidth) 12.dp else 16.dp
+        val idleOrbSize = when {
+            isShortHeight -> 124.dp
+            isCompactWidth -> 144.dp
+            else -> 176.dp
         }
+        val activeOrbSize = if (isShortHeight || isCompactWidth) 84.dp else 108.dp
 
-        // Centered orb + live partial transcript when idle or listening
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = if (state.messages.isEmpty()) 20.dp else 4.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .padding(horizontal = horizPad)
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                EchoOrb(
-                    voiceState = state.voiceState,
-                    audioLevel = state.audioLevel,
-                    onClick = triggerMic,
-                    size = if (state.messages.isEmpty()) 184.dp else 112.dp
-                )
-                if (state.voiceState == VoiceState.LISTENING && state.partialTranscript.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+            // Greeting header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
-                        text = "\"${state.partialTranscript}\"",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.secondary
+                        text = "${timeGreeting()}, ${state.settings.userName}",
+                        style = if (isCompactWidth) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when (state.voiceState) {
+                            VoiceState.IDLE -> "Ready on device"
+                            VoiceState.LISTENING -> "Listening…"
+                            VoiceState.THINKING -> "Processing…"
+                            VoiceState.SPEAKING -> "Speaking…"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = { viewModel.setHelpSheetVisible(true) }) {
+                    Icon(Icons.Rounded.HelpOutline, contentDescription = "Command cheat sheet")
+                }
+            }
+
+            // Centered orb + live partial transcript when idle or listening
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = if (state.messages.isEmpty()) (if (isShortHeight) 8.dp else 16.dp) else 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    EchoOrb(
+                        voiceState = state.voiceState,
+                        audioLevel = state.audioLevel,
+                        onClick = triggerMic,
+                        size = if (state.messages.isEmpty()) idleOrbSize else activeOrbSize
+                    )
+                    if (state.voiceState == VoiceState.LISTENING && state.partialTranscript.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "\"${state.partialTranscript}\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Suggestion chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "Open notes and start dictating",
+                    "Set a timer for 10 minutes",
+                    "Navigate home",
+                    "What's the weather today?",
+                    "Morning briefing"
+                ).forEach { chip ->
+                    AssistChip(
+                        onClick = { viewModel.submitCommand(chip) },
+                        label = { Text(chip, maxLines = 1) }
                     )
                 }
             }
-        }
-
-        // Suggestion chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                "Set a timer for 10 minutes",
-                "Navigate home",
-                "Play some jazz",
-                "What's the weather today?",
-                "Morning briefing"
-            ).forEach { chip ->
-                AssistChip(
-                    onClick = { viewModel.submitCommand(chip) },
-                    label = { Text(chip, maxLines = 1) }
-                )
-            }
-        }
 
         Spacer(Modifier.height(8.dp))
 
@@ -232,6 +257,14 @@ fun HomeAndConversationScreen(
                         modifier = Modifier.fillMaxWidth(0.88f)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
+                            msg.detectedTranslation?.let { tr ->
+                                Text(
+                                    text = "Translated to English: \"$tr\"",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (msg.isUser) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else MaterialTheme.colorScheme.secondary
+                                )
+                                Spacer(Modifier.height(4.dp))
+                            }
                             Text(
                                 text = msg.text,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -293,61 +326,62 @@ fun HomeAndConversationScreen(
             }
         }
 
-        // Bottom text + big Mic control bar (padded above floating liquid-glass nav dock)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 96.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedTextField(
-                value = typedInput,
-                onValueChange = { typedInput = it },
-                placeholder = { Text("Ask ${state.settings.assistantName} anything…") },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (typedInput.isNotBlank()) {
-                        viewModel.submitCommand(typedInput)
-                        typedInput = ""
-                    }
-                }),
-                trailingIcon = {
-                    if (typedInput.isNotBlank()) {
-                        IconButton(onClick = {
+            // Bottom text + big Mic control bar (padded dynamically above floating dock or keyboard)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = bottomClearance),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = typedInput,
+                    onValueChange = { typedInput = it },
+                    placeholder = { Text("Ask ${state.settings.assistantName} anything…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (typedInput.isNotBlank()) {
                             viewModel.submitCommand(typedInput)
                             typedInput = ""
-                        }) {
-                            Icon(Icons.Rounded.Send, contentDescription = "Send command")
                         }
-                    }
-                },
-                modifier = Modifier.weight(1f)
-            )
+                    }),
+                    trailingIcon = {
+                        if (typedInput.isNotBlank()) {
+                            IconButton(onClick = {
+                                viewModel.submitCommand(typedInput)
+                                typedInput = ""
+                            }) {
+                                Icon(Icons.Rounded.Send, contentDescription = "Send command")
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
 
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
+                Box(
+                    modifier = Modifier
+                        .size(if (isCompactWidth) 50.dp else 56.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary
+                                )
                             )
                         )
+                        .clickable(onClick = triggerMic),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (state.voiceState == VoiceState.LISTENING) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (state.voiceState == VoiceState.LISTENING) "Stop listening" else "Start voice command",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(26.dp)
                     )
-                    .clickable(onClick = triggerMic),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (state.voiceState == VoiceState.LISTENING) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (state.voiceState == VoiceState.LISTENING) "Stop listening" else "Start voice command",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
+                }
             }
         }
     }

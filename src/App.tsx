@@ -15,7 +15,11 @@ import {ColorWheel, shiftHexHue} from './components/ColorWheel';
 import {ChatMessage, EchoAssistantView} from './components/EchoAssistantView';
 import {NotesView} from './components/NotesView';
 import {RoutinesView} from './components/RoutinesView';
-import {SimHistoryEntry, SimPhoneState} from './engine/echoSimulatorEngine';
+import {
+  SimHistoryEntry,
+  SimPhoneState,
+  SUPPORTED_LANGUAGES,
+} from './engine/echoSimulatorEngine';
 
 type NavTab = 'echo' | 'notes' | 'routines' | 'settings';
 
@@ -44,6 +48,8 @@ const DEFAULT_PHONE_STATE: SimPhoneState = {
   nowBarEnabled: true,
   accentColorHex: '#7C3AED',
   ttsRate: 1.0,
+  languageTag: 'en-US',
+  autoTranslateCommands: true,
   smartModeEnabled: false,
   smartApiKey: '',
   smartEndpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
@@ -97,6 +103,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [history, setHistory] = useState<SimHistoryEntry[]>(() => loadSavedHistory());
   const [queuedCommand, setQueuedCommand] = useState<string | null>(null);
+  const [pendingDictation, setPendingDictation] = useState<{seedText?: string} | null>(null);
 
   const accentHex = phoneState.accentColorHex;
   const secondaryHex = useMemo(() => shiftHexHue(accentHex, 42), [accentHex]);
@@ -230,6 +237,10 @@ export default function App() {
             onRecordHistory={handleRecordHistory}
             queuedCommand={queuedCommand}
             onConsumeQueuedCommand={() => setQueuedCommand(null)}
+            onOpenNotesDictation={(seedText) => {
+              setPendingDictation({seedText});
+              setTab('notes');
+            }}
           />
         )}
 
@@ -240,6 +251,10 @@ export default function App() {
             secondaryHex={secondaryHex}
             notes={phoneState.notes}
             onChangeNotes={(notes) => setPhoneState((prev) => ({...prev, notes}))}
+            languageTag={phoneState.languageTag}
+            autoStartDictation={pendingDictation !== null}
+            dictationSeedText={pendingDictation?.seedText}
+            onConsumeDictationTrigger={() => setPendingDictation(null)}
           />
         )}
 
@@ -398,8 +413,8 @@ export default function App() {
                 />
 
                 <ToggleRow
-                  title="Live Now Bar pill"
-                  subtitle="Floating pill with quick Ask, Play/Pause, timer, and Torch controls."
+                  title="Wave floating bar"
+                  subtitle="Quick floating bar for Ask, live Transcribe to Notes, and Song ID."
                   checked={phoneState.nowBarEnabled}
                   accentHex={accentHex}
                   darkTheme={darkTheme}
@@ -476,6 +491,55 @@ export default function App() {
                   style={{accentColor: accentHex}}
                 />
               </label>
+
+              <div className="border-t border-inherit pt-4 space-y-3">
+                <ToggleRow
+                  title="Auto-translate commands to English"
+                  subtitle="Speak in another language and Echo translates it so commands still work."
+                  checked={phoneState.autoTranslateCommands}
+                  accentHex={accentHex}
+                  darkTheme={darkTheme}
+                  onChange={(v) =>
+                    setPhoneState((prev) => ({...prev, autoTranslateCommands: v}))
+                  }
+                />
+
+                <div className="space-y-2">
+                  <p className="text-xs opacity-70 font-medium">Speech Language</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SUPPORTED_LANGUAGES.map((lang) => {
+                      const selected = phoneState.languageTag === lang.tag;
+                      return (
+                        <button
+                          key={lang.tag}
+                          type="button"
+                          onClick={() =>
+                            setPhoneState((prev) => ({...prev, languageTag: lang.tag}))
+                          }
+                          className="px-3 py-1.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer"
+                          style={
+                            selected
+                              ? {
+                                  borderColor: accentHex,
+                                  backgroundColor: darkTheme
+                                    ? `color-mix(in srgb, ${accentHex} 24%, transparent)`
+                                    : `color-mix(in srgb, ${accentHex} 14%, transparent)`,
+                                  color: accentHex,
+                                }
+                              : {
+                                  borderColor: darkTheme
+                                    ? 'rgba(255,255,255,0.12)'
+                                    : '#CBD5E1',
+                                }
+                          }
+                        >
+                          {lang.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </section>
 
             {/* Privacy */}
@@ -485,8 +549,8 @@ export default function App() {
                 <div className="space-y-1">
                   <h2 className="text-sm font-semibold">Private by Design</h2>
                   <p className="text-xs opacity-65 leading-relaxed">
-                    No account required, no ads, and no tracking. Your voiceprint, notes, routines,
-                    and settings stay locally on your device.
+                    No account required, no ads, and no tracking. Your voiceprint, notes, custom
+                    commands, and settings stay locally on your device. Android 9–17 compatible.
                   </p>
                 </div>
               </div>
@@ -499,13 +563,13 @@ export default function App() {
       <div className="fixed inset-x-0 bottom-5 z-40 flex justify-center px-4 pointer-events-none">
         <nav
           aria-label="Primary navigation"
-          className={`${glassDockClass} pointer-events-auto flex items-center gap-1 rounded-full p-1.5 max-w-[360px] w-full`}
+          className={`${glassDockClass} pointer-events-auto flex items-center gap-1 rounded-full p-1.5 max-w-[380px] w-full`}
         >
           {(
             [
               ['echo', 'Echo', Mic],
               ['notes', 'Notes', ListTodo],
-              ['routines', 'Routines', Sparkles],
+              ['routines', 'Commands', Sparkles],
               ['settings', 'Settings', SettingsIcon],
             ] as const
           ).map(([id, label, Icon]) => {
@@ -515,7 +579,7 @@ export default function App() {
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className="flex-1 flex flex-col items-center justify-center gap-1 py-2 px-2.5 rounded-full transition-all duration-200 cursor-pointer"
+                className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 py-2 px-2 rounded-full transition-all duration-200 cursor-pointer"
                 style={
                   active
                     ? {
@@ -529,7 +593,7 @@ export default function App() {
               >
                 <Icon className={`w-[18px] h-[18px] ${active ? '' : 'opacity-60'}`} />
                 <span
-                  className={`text-[10.5px] leading-none tracking-tight ${
+                  className={`text-[10.5px] leading-none tracking-tight truncate max-w-full ${
                     active ? 'font-semibold' : 'opacity-60 font-medium'
                   }`}
                 >

@@ -14,12 +14,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -28,7 +36,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,7 +70,7 @@ import dagger.hilt.android.AndroidEntryPoint
 private enum class EchoTab(val label: String, val icon: ImageVector) {
     HOME("Echo", Icons.Rounded.Mic),
     NOTES("Notes", Icons.Rounded.Checklist),
-    ROUTINES("Routines", Icons.Rounded.AutoAwesome),
+    ROUTINES("Commands", Icons.Rounded.AutoAwesome),
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
@@ -70,13 +79,14 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: EchoViewModel by viewModels()
     private val launchTrigger = mutableStateOf(false)
+    private val waveDictateTrigger = mutableStateOf(false)
+    private val identifySongTrigger = mutableStateOf(false)
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (intent?.action == ACTION_START_LISTENING) {
-            launchTrigger.value = true
-        }
+        handleIncomingIntent(intent)
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -91,68 +101,124 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(waveDictateTrigger.value) {
+                if (waveDictateTrigger.value && state.settings.onboardingCompleted) {
+                    waveDictateTrigger.value = false
+                    showingPrivacy = false
+                    activeTab = EchoTab.NOTES
+                    viewModel.startNotesDictation()
+                }
+            }
+
+            LaunchedEffect(identifySongTrigger.value) {
+                if (identifySongTrigger.value && state.settings.onboardingCompleted) {
+                    identifySongTrigger.value = false
+                    showingPrivacy = false
+                    activeTab = EchoTab.HOME
+                    viewModel.submitCommand("What song is playing?")
+                }
+            }
+
+            // Auto-open Notes tab and start live voice dictation when requested via voice or custom command
+            LaunchedEffect(state.pendingOpenNotesDictation) {
+                if (state.pendingOpenNotesDictation) {
+                    viewModel.consumeOpenNotesDictation()
+                    showingPrivacy = false
+                    activeTab = EchoTab.NOTES
+                    viewModel.startNotesDictation()
+                }
+            }
+
             EchoTheme(
                 themePreference = state.settings.themePreference,
                 accentColorHex = state.settings.accentColorHex,
                 highContrast = state.settings.highContrastMode
             ) {
-                if (!state.settings.onboardingCompleted) {
-                    OnboardingScreen(
-                        state = state,
-                        viewModel = viewModel,
-                        onFinished = { firstCmd ->
-                            viewModel.updateSettings { it.copy(onboardingCompleted = true) }
-                            if (!firstCmd.isNullOrBlank()) {
-                                viewModel.submitCommand(firstCmd)
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (!state.settings.onboardingCompleted) {
+                        OnboardingScreen(
+                            state = state,
+                            viewModel = viewModel,
+                            onFinished = { firstCmd ->
+                                viewModel.updateSettings { it.copy(onboardingCompleted = true) }
+                                if (!firstCmd.isNullOrBlank()) {
+                                    viewModel.submitCommand(firstCmd)
+                                }
                             }
-                        }
-                    )
-                } else if (showingPrivacy) {
-                    PrivacyScreen(onBack = { showingPrivacy = false })
-                } else {
-                    Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            val contentModifier = Modifier
+                        )
+                    } else if (showingPrivacy) {
+                        PrivacyScreen(
+                            onBack = { showingPrivacy = false },
+                            modifier = Modifier
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        )
+                    } else {
+                        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val imeOpen = WindowInsets.isImeVisible
+                        // Dock is ~64dp tall + 12dp bottom gap + 12dp breathing room
+                        val bottomClearance = if (imeOpen) 8.dp else navBottom + 92.dp
+
+                        Box(
+                            modifier = Modifier
                                 .fillMaxSize()
-                                .padding(top = innerPadding.calculateTopPadding())
-
-                            when (activeTab) {
-                                EchoTab.HOME -> HomeAndConversationScreen(
-                                    state = state,
-                                    viewModel = viewModel,
-                                    skillCatalog = viewModel.skillCatalog,
-                                    modifier = contentModifier
-                                )
-                                EchoTab.NOTES -> NotesAndListsScreen(
-                                    state = state,
-                                    viewModel = viewModel,
-                                    modifier = contentModifier
-                                )
-                                EchoTab.ROUTINES -> RoutinesAndHistoryScreen(
-                                    state = state,
-                                    viewModel = viewModel,
-                                    onRunRoutine = { phrase ->
-                                        activeTab = EchoTab.HOME
-                                        viewModel.submitCommand(phrase)
-                                    },
-                                    modifier = contentModifier
-                                )
-                                EchoTab.SETTINGS -> SettingsScreen(
-                                    state = state,
-                                    viewModel = viewModel,
-                                    onOpenPrivacy = { showingPrivacy = true },
-                                    modifier = contentModifier
-                                )
+                                .statusBarsPadding()
+                                .imePadding()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 760.dp)
+                                    .align(Alignment.TopCenter)
+                            ) {
+                                when (activeTab) {
+                                    EchoTab.HOME -> HomeAndConversationScreen(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        skillCatalog = viewModel.skillCatalog,
+                                        bottomClearance = bottomClearance,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    EchoTab.NOTES -> NotesAndListsScreen(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        bottomClearance = bottomClearance,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    EchoTab.ROUTINES -> RoutinesAndHistoryScreen(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        bottomClearance = bottomClearance,
+                                        onRunRoutine = { phrase ->
+                                            activeTab = EchoTab.HOME
+                                            viewModel.submitCommand(phrase)
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    EchoTab.SETTINGS -> SettingsScreen(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        bottomClearance = bottomClearance,
+                                        onOpenPrivacy = { showingPrivacy = true },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
 
-                            FloatingLiquidGlassDock(
-                                activeTab = activeTab,
-                                onSelectTab = { activeTab = it },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp)
-                            )
+                            if (!imeOpen) {
+                                FloatingLiquidGlassDock(
+                                    activeTab = activeTab,
+                                    onSelectTab = { activeTab = it },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .widthIn(max = 420.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -162,13 +228,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == ACTION_START_LISTENING) {
-            launchTrigger.value = true
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_START_LISTENING -> launchTrigger.value = true
+            ACTION_OPEN_WAVE_DICTATE -> waveDictateTrigger.value = true
+            ACTION_IDENTIFY_SONG -> identifySongTrigger.value = true
         }
     }
 
     companion object {
         const val ACTION_START_LISTENING = "com.echo.assistant.ACTION_START_LISTENING"
+        const val ACTION_OPEN_WAVE_DICTATE = "com.echo.assistant.ACTION_OPEN_WAVE_DICTATE"
+        const val ACTION_IDENTIFY_SONG = "com.echo.assistant.ACTION_IDENTIFY_SONG"
         const val EXTRA_VERIFY_OWNER_VOICE = "com.echo.assistant.EXTRA_VERIFY_OWNER_VOICE"
     }
 }
@@ -183,11 +257,11 @@ private fun FloatingLiquidGlassDock(
     val glassShape = RoundedCornerShape(32.dp)
     val glassBg = if (isDark) {
         Brush.verticalGradient(
-            listOf(Color(0xCC18233C), Color(0xB80E1629))
+            listOf(Color(0xD918233C), Color(0xCC0E1629))
         )
     } else {
         Brush.verticalGradient(
-            listOf(Color(0xE6FFFFFF), Color(0xCCF1F5F9))
+            listOf(Color(0xF0FFFFFF), Color(0xDCF1F5F9))
         )
     }
     val borderBrush = Brush.verticalGradient(
@@ -200,11 +274,11 @@ private fun FloatingLiquidGlassDock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(elevation = 20.dp, shape = glassShape, ambientColor = Color.Black.copy(alpha = 0.35f))
+            .shadow(elevation = 18.dp, shape = glassShape, ambientColor = Color.Black.copy(alpha = 0.35f))
             .clip(glassShape)
             .background(glassBg)
             .border(width = 1.dp, brush = borderBrush, shape = glassShape)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -212,7 +286,7 @@ private fun FloatingLiquidGlassDock(
             val selected = tab == activeTab
             val pillColor by animateColorAsState(
                 targetValue = if (selected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.16f)
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.26f else 0.16f)
                 } else {
                     Color.Transparent
                 },
@@ -237,7 +311,7 @@ private fun FloatingLiquidGlassDock(
                         indication = null,
                         onClick = { onSelectTab(tab) }
                     )
-                    .padding(vertical = 8.dp),
+                    .padding(horizontal = 2.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -248,14 +322,15 @@ private fun FloatingLiquidGlassDock(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
                         tint = contentColor,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = tab.label,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = contentColor,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

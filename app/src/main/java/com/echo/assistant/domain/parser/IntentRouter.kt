@@ -17,7 +17,8 @@ import javax.inject.Singleton
 class IntentRouter @Inject constructor(
     private val skills: Set<@JvmSuppressWildcards EchoSkill>,
     private val routineDao: RoutineDao,
-    private val smartModeClient: SmartModeClient
+    private val smartModeClient: SmartModeClient,
+    private val translator: MultilingualTranslator
 ) {
     private val sortedSkills: List<EchoSkill> by lazy {
         skills.sortedByDescending { it.priority }
@@ -37,10 +38,17 @@ class IntentRouter @Inject constructor(
             )
         }
 
+        // Auto-translate spoken non-English commands to English when enabled
+        val translatedEnglish = if (context.autoTranslateCommands) {
+            runCatching { translator.translateToEnglish(cleaned, context.speechLanguageTag) }.getOrNull()
+        } else null
+        val effectiveText = translatedEnglish ?: cleaned
+        val translationLabel = translatedEnglish?.takeIf { !it.equals(cleaned, ignoreCase = true) }
+
         // 1. Handle pending risky action confirmation
         if (pendingConfirmation != null) {
-            val lower = FuzzyMatcher.normalize(cleaned)
-            return when {
+            val lower = FuzzyMatcher.normalize(effectiveText)
+            val result = when {
                 lower in YES_TOKENS || lower.startsWith("yes ") || lower.contains("go ahead") -> {
                     pendingConfirmation.onConfirm()
                 }
@@ -48,10 +56,10 @@ class IntentRouter @Inject constructor(
                     SkillResult(success = true, spokenText = "Okay, cancelled.")
                 }
                 else -> {
-                    // User issued a completely different command; fall through
-                    routeFreshCommand(cleaned, context)
+                    routeFreshCommand(effectiveText, context)
                 }
             }
+            return result.withTranslation(translationLabel)
         }
 
         // 2. Handle pending follow-up slot response
@@ -59,38 +67,54 @@ class IntentRouter @Inject constructor(
             val skill = sortedSkills.firstOrNull { it.id == pendingFollowUp.skillId }
             if (skill != null) {
                 val followUpCtx = context.copy(
-                    followUpSlotValue = cleaned,
+                    followUpSlotValue = effectiveText,
                     followUpOriginalText = pendingFollowUp.originalText
                 )
-                return skill.execute(followUpCtx, "${pendingFollowUp.originalText} $cleaned")
+                return skill.execute(followUpCtx, "${pendingFollowUp.originalText} $effectiveText")
+                    .withTranslation(translationLabel)
             }
         }
 
-        return routeFreshCommand(cleaned, context)
+        return routeFreshCommand(effectiveText, context).withTranslation(translationLabel)
     }
 
     private suspend fun routeFreshCommand(
         cleaned: String,
         context: SkillContext
     ): SkillResult {
-        // 3. Check custom routines first
+        // 3. Check user-saved custom commands & routines first
         val normalized = FuzzyMatcher.normalize(cleaned)
         val routines = runCatching { routineDao.getAllSync() }.getOrDefault(emptyList())
-        val matchedRoutine = FuzzyMatcher.bestMatch(normalized, routines, threshold = 0.85) { it.triggerPhrase }
+        val matchedRoutine = FuzzyMatcher.bestMatch(normalized, routines, threshold = 0.72) { it.triggerPhrase }
         if (matchedRoutine != null) {
             val steps = matchedRoutine.actionsJson
                 .split("||")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
             if (steps.isNotEmpty()) {
-                val results = steps.map { step -> executeSingleSkillOrSearch(step, context) }
-                val combinedSpeech = results.joinToString(" ") { it.spokenText }
+                val wantsDictation = steps.any {
+                    it.equals(com.echo.assistant.domain.model.EchoCommands.ACTION_DICTATE_NOTES, ignoreCase = true) ||
+                        it.contains("start dictating", ignoreCase = true) ||
+                        it.contains("open notes and dictate", ignoreCase = true)
+                }
+                val otherSteps = steps.filterNot {
+                    it.equals(com.echo.assistant.domain.model.EchoCommands.ACTION_DICTATE_NOTES, ignoreCase = true)
+                }
+                val results = otherSteps.map { step -> executeSingleSkillOrSearch(step, context) }
+                val combinedSpeech = when {
+                    wantsDictation && results.isEmpty() -> "Opening Notes and starting live dictation."
+                    wantsDictation -> "${results.joinToString(" ") { it.spokenText }} Opening Notes and starting dictation."
+                    else -> results.joinToString(" ") { it.spokenText }
+                }
                 val firstCard = results.firstNotNullOfOrNull { it.richCard }
+                val seed = results.firstNotNullOfOrNull { r -> r.dictationSeedText.takeIf { it.isNotBlank() } }.orEmpty()
                 return SkillResult(
-                    success = results.any { it.success },
+                    success = wantsDictation || results.any { it.success },
                     spokenText = combinedSpeech,
-                    displayText = "Routine: ${matchedRoutine.triggerPhrase}\n$combinedSpeech",
-                    richCard = firstCard
+                    displayText = "Custom Command: ${matchedRoutine.name}\n$combinedSpeech",
+                    richCard = firstCard,
+                    openNotesDictation = wantsDictation || results.any { it.openNotesDictation },
+                    dictationSeedText = seed
                 )
             }
         }
@@ -138,6 +162,9 @@ class IntentRouter @Inject constructor(
             richCard = buildWebSearchCard(cleaned)
         )
     }
+
+    private fun SkillResult.withTranslation(translation: String?): SkillResult =
+        if (translation.isNullOrBlank()) this else copy(detectedTranslation = translation)
 
     private fun buildWebSearchCard(query: String): RichCard.WebSearchCard {
         val encoded = URLEncoder.encode(query, "UTF-8")

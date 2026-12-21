@@ -7,11 +7,7 @@ import com.echo.assistant.domain.model.RichCard
 import com.echo.assistant.domain.model.SkillCategory
 import com.echo.assistant.domain.model.SkillContext
 import com.echo.assistant.domain.model.SkillResult
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.TranslatorOptions
-import kotlinx.coroutines.tasks.await
+import com.echo.assistant.domain.parser.MultilingualTranslator
 import java.net.URLEncoder
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -19,7 +15,8 @@ import kotlin.random.Random
 
 class KnowledgeMathSkill @Inject constructor(
     private val publicApi: PublicApiClient,
-    private val mediaGeoHelper: DeviceMediaGeoHelper
+    private val mediaGeoHelper: DeviceMediaGeoHelper,
+    private val multilingualTranslator: MultilingualTranslator
 ) : EchoSkill {
 
     override val id = "knowledge_math"
@@ -45,6 +42,7 @@ class KnowledgeMathSkill @Inject constructor(
     private val unitRegex = Regex("""convert\s+(\d+(?:\.\d+)?)\s+(miles?|mi|km|kilometers?|lbs?|pounds?|kg|kilograms?|c|celsius|f|fahrenheit)\s+to\s+(miles?|mi|km|kilometers?|lbs?|pounds?|kg|kilograms?|c|celsius|f|fahrenheit)""", RegexOption.IGNORE_CASE)
     private val pickNumberRegex = Regex("""pick a number\s+(?:between\s+)?(\d+)\s+(?:to|and)\s+(\d+)""", RegexOption.IGNORE_CASE)
     private val translateRegex = Regex("""how do you say\s+['"]?(.+?)['"]?\s+in\s+([a-zA-Z]+)""", RegexOption.IGNORE_CASE)
+    private val directTranslateRegex = Regex("""^translate\s+['"]?(.+?)['"]?\s+(?:from\s+([a-zA-Z]+)\s+)?(?:to|into)\s+([a-zA-Z]+)$""", RegexOption.IGNORE_CASE)
     private val mathExprRegex = Regex("""(?:what(?:'s| is)\s+)?(\d+(?:\.\d+)?)\s*([+\-*/x×÷])\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val wikiRegex = Regex("""^(?:who is|who was|what is|what are|tell me about)\s+(.+)$""", RegexOption.IGNORE_CASE)
 
@@ -62,6 +60,7 @@ class KnowledgeMathSkill @Inject constructor(
             unitRegex.containsMatchIn(lower) ||
             mathExprRegex.containsMatchIn(lower) ||
             translateRegex.containsMatchIn(lower) ||
+            directTranslateRegex.containsMatchIn(lower) ||
             lower.contains("stock price") ||
             lower.contains("score") ||
             wikiRegex.containsMatchIn(lower)
@@ -144,31 +143,51 @@ class KnowledgeMathSkill @Inject constructor(
             )
         }
 
-        // 6. On-device ML Kit translation
+        // 6. On-device ML Kit translation (both English -> target and source -> English/target)
+        directTranslateRegex.find(rawText.trim())?.let { m ->
+            val phrase = m.groupValues[1].trim()
+            val explicitSource = m.groupValues[2].trim().lowercase()
+            val targetName = m.groupValues[3].trim().lowercase()
+            val targetLang = multilingualTranslator.mlKitCodeForName(targetName)
+                ?: return SkillResult(false, "I support translating Spanish, French, German, Italian, Portuguese, Swahili, Arabic, Hindi, Japanese, Korean, Chinese, Russian, Turkish, Dutch, and Polish.")
+            val sourceLang = if (explicitSource.isNotBlank()) {
+                multilingualTranslator.mlKitCodeForName(explicitSource)
+            } else if (targetName == "english") {
+                multilingualTranslator.mlKitCodeForTag(context.speechLanguageTag)
+            } else {
+                multilingualTranslator.mlKitCodeForName("english")
+            } ?: return SkillResult(false, "Pick a source language in Settings or say \"translate '...' from French to English\".")
+
+            return multilingualTranslator.translate(phrase, sourceLang, targetLang).fold(
+                onSuccess = { translated ->
+                    SkillResult(
+                        success = true,
+                        spokenText = "In ${targetName.replaceFirstChar { it.uppercase() }}, \"$phrase\" is: $translated."
+                    )
+                },
+                onFailure = {
+                    SkillResult(false, "The on-device $targetName translation pack isn't downloaded yet. Connect briefly to Wi-Fi once to download it.")
+                }
+            )
+        }
+
         translateRegex.find(rawText)?.let { m ->
             val phrase = m.groupValues[1].trim()
             val langName = m.groupValues[2].trim().lowercase()
-            val targetLang = mapMlKitLanguage(langName)
-                ?: return SkillResult(false, "On-device translation supports Spanish, French, German, Italian, Portuguese, Japanese, Korean, and Chinese.")
-
-            val options = TranslatorOptions.Builder()
-                .setSourceLanguage(TranslateLanguage.ENGLISH)
-                .setTargetLanguage(targetLang)
-                .build()
-            val translator = Translation.getClient(options)
-            return runCatching {
-                val conditions = DownloadConditions.Builder().build()
-                translator.downloadModelIfNeeded(conditions).await()
-                val translated = translator.translate(phrase).await()
-                translator.close()
-                SkillResult(
-                    success = true,
-                    spokenText = "In ${langName.replaceFirstChar { it.uppercase() }}, \"$phrase\" is: $translated."
-                )
-            }.getOrElse {
-                translator.close()
-                SkillResult(false, "The on-device $langName translation pack isn't downloaded yet. Connect briefly to Wi-Fi once to download it (~30 MB).")
-            }
+            val targetLang = multilingualTranslator.mlKitCodeForName(langName)
+                ?: return SkillResult(false, "On-device translation supports Spanish, French, German, Italian, Portuguese, Swahili, Arabic, Hindi, Japanese, Korean, Chinese, Russian, and Turkish.")
+            val sourceLang = multilingualTranslator.mlKitCodeForName("english")!!
+            return multilingualTranslator.translate(phrase, sourceLang, targetLang).fold(
+                onSuccess = { translated ->
+                    SkillResult(
+                        success = true,
+                        spokenText = "In ${langName.replaceFirstChar { it.uppercase() }}, \"$phrase\" is: $translated."
+                    )
+                },
+                onFailure = {
+                    SkillResult(false, "The on-device $langName translation pack isn't downloaded yet. Connect briefly to Wi-Fi once to download it.")
+                }
+            )
         }
 
         // 7. Weather (Open-Meteo, key-free)
@@ -285,18 +304,6 @@ class KnowledgeMathSkill @Inject constructor(
         from == "kg" && to == "lbs" -> v / 0.453592
         from == "°C" && to == "°F" -> (v * 9.0 / 5.0) + 32.0
         from == "°F" && to == "°C" -> (v - 32.0) * 5.0 / 9.0
-        else -> null
-    }
-
-    private fun mapMlKitLanguage(lang: String): String? = when (lang) {
-        "spanish" -> TranslateLanguage.SPANISH
-        "french" -> TranslateLanguage.FRENCH
-        "german" -> TranslateLanguage.GERMAN
-        "italian" -> TranslateLanguage.ITALIAN
-        "portuguese" -> TranslateLanguage.PORTUGUESE
-        "japanese" -> TranslateLanguage.JAPANESE
-        "korean" -> TranslateLanguage.KOREAN
-        "chinese" -> TranslateLanguage.CHINESE
         else -> null
     }
 }

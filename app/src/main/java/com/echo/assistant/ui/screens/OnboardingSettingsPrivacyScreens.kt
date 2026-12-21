@@ -13,19 +13,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -63,6 +70,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.echo.assistant.data.repository.ThemePreference
@@ -135,10 +144,16 @@ fun OnboardingScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Column(modifier = Modifier.padding(top = 36.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 12.dp, bottom = 16.dp)
+        ) {
             Text(
                 text = "Step ${step + 1} of 3",
                 style = MaterialTheme.typography.labelLarge,
@@ -255,17 +270,19 @@ fun OnboardingScreen(
                                 onCheckedChange = { viewModel.setWakeWordEnabled(it) }
                             )
                             ToggleRow(
-                                title = "Live Now Bar Pill",
-                                subtitle = "Compact floating pill with Ask, Play/Pause, and Torch.",
+                                title = "Wave Floating Bar",
+                                subtitle = "Compact floating bar with Ask, live Transcribe to Notes, and Song ID.",
                                 checked = state.settings.nowBarEnabled,
                                 onCheckedChange = { enabled ->
                                     if (enabled && !Settings.canDrawOverlays(context)) {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}")
+                                                )
                                             )
-                                        )
+                                        }
                                     } else {
                                         viewModel.setNowBarEnabled(enabled)
                                     }
@@ -325,10 +342,12 @@ fun OnboardingScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: EchoUiState,
     viewModel: EchoViewModel,
+    bottomClearance: Dp = 96.dp,
     onOpenPrivacy: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -357,11 +376,14 @@ fun SettingsScreen(
 
     val isDarkMode = settings.themePreference == ThemePreference.DARK
 
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxSize()
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val wheelSize = if (maxWidth < 360.dp) 156.dp else 188.dp
+
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomClearance),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
         item {
             Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
@@ -413,7 +435,8 @@ fun SettingsScreen(
                         selectedHex = settings.accentColorHex,
                         onColorSelected = { hex ->
                             viewModel.updateSettings { it.copy(accentColorHex = hex) }
-                        }
+                        },
+                        size = wheelSize
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -486,9 +509,9 @@ fun SettingsScreen(
             }
         }
 
-        // Background Listening, Boot & Now Bar
+        // Background Listening, Boot & Wave
         item {
-            SettingsCard("Background & Now Bar") {
+            SettingsCard("Background & Wave") {
                 ToggleRow(
                     title = "Start Automatically on Boot",
                     subtitle = "Starts background wake-word listening after phone restarts.",
@@ -508,17 +531,19 @@ fun SettingsScreen(
                     onCheckedChange = { v -> viewModel.updateSettings { it.copy(batteryFriendlyWakeWord = v) } }
                 )
                 ToggleRow(
-                    title = "Live Now Bar Pill",
-                    subtitle = "Compact floating pill with Ask, Play/Pause, and Torch.",
+                    title = "Wave Floating Bar",
+                    subtitle = "Compact floating bar with Ask, live Transcribe to Notes, and Song ID.",
                     checked = settings.nowBarEnabled,
                     onCheckedChange = { enabled ->
                         if (enabled && !Settings.canDrawOverlays(context)) {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
                                 )
-                            )
+                            }
                         } else {
                             viewModel.setNowBarEnabled(enabled)
                         }
@@ -552,12 +577,24 @@ fun SettingsScreen(
                     onValueChange = { v -> viewModel.updateSettings { it.copy(ttsSpeed = v) } },
                     valueRange = 0.6f..1.6f
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("en-US" to "English (US)", "en-GB" to "English (UK)").forEach { (tag, label) ->
+                ToggleRow(
+                    title = "Auto-translate Commands to English",
+                    subtitle = "Speak in Swahili, Spanish, French, Arabic, Hindi, or any supported language and Echo translates on-device before executing.",
+                    checked = settings.autoTranslateCommands,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(autoTranslateCommands = v) } }
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("Spoken Language", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    viewModel.supportedLanguages.forEach { lang ->
                         FilterChip(
-                            selected = settings.languageTag == tag,
-                            onClick = { viewModel.updateSettings { it.copy(languageTag = tag) } },
-                            label = { Text(label) }
+                            selected = settings.languageTag == lang.tag,
+                            onClick = { viewModel.updateSettings { it.copy(languageTag = lang.tag) } },
+                            label = { Text(lang.label, maxLines = 1) }
                         )
                     }
                 }
@@ -615,7 +652,13 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (granted) {
                             Text("Granted", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
                         } else {
@@ -634,7 +677,11 @@ fun SettingsScreen(
                 ) {
                     val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
                     val ignoring = pm.isIgnoringBatteryOptimizations(context.packageName)
-                    Text("Battery Exemption", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Battery Exemption",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
                     TextButton(onClick = {
                         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                             data = Uri.parse("package:${context.packageName}")
@@ -649,7 +696,11 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Accessibility (Lock / Screenshot)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Accessibility (Lock / Screenshot)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
                     TextButton(onClick = {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }) {
@@ -668,12 +719,13 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Echo v1.0.0 · MIT License · Works on any Android 10–15 phone.",
+                    "Echo v1.0.0 · MIT License · Android 9–17 compatible.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
+    }
     }
 }
 

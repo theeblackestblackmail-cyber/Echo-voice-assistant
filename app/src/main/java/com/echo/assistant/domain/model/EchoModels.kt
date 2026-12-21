@@ -124,13 +124,18 @@ data class SkillResult(
     val pendingFollowUp: PendingFollowUp? = null,
     val missingPermissions: List<String> = emptyList(),
     val undoAction: UndoAction? = null,
-    val openSheetHelp: Boolean = false
+    val openSheetHelp: Boolean = false,
+    val openNotesDictation: Boolean = false,
+    val dictationSeedText: String = "",
+    val detectedTranslation: String? = null
 )
 
 data class SkillContext(
     val assistantName: String = "Echo",
     val userName: String = "Friend",
     val homeAddress: String = "",
+    val speechLanguageTag: String = "en-US",
+    val autoTranslateCommands: Boolean = true,
     val smartModeEnabled: Boolean = false,
     val smartApiKey: String = "",
     val smartApiEndpoint: String = "",
@@ -140,6 +145,10 @@ data class SkillContext(
     val followUpSlotValue: String? = null,
     val followUpOriginalText: String? = null
 )
+
+object EchoCommands {
+    const val ACTION_DICTATE_NOTES = "@DICTATE_NOTES"
+}
 
 interface EchoSkill {
     val id: String
@@ -161,7 +170,8 @@ data class ConversationMessage(
     val richCard: RichCard? = null,
     val isError: Boolean = false,
     val undoAction: UndoAction? = null,
-    val missingPermissions: List<String> = emptyList()
+    val missingPermissions: List<String> = emptyList(),
+    val detectedTranslation: String? = null
 )
 
 data class AppLaunchTarget(
