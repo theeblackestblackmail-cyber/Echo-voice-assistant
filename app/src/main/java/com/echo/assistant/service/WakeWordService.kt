@@ -77,7 +77,7 @@ class WakeWordService : Service(), RecognitionListener {
         createNotificationChannel()
         val notification = buildNotification("Listening offline for \"Hey Echo\"")
         val startedFg = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,

@@ -93,44 +93,92 @@ class EchoViewModel @Inject constructor(
 
     val supportedLanguages: List<SupportedLanguage> get() = multilingualTranslator.supportedLanguages
 
-    val uiState: StateFlow<EchoUiState> = combine(
+    private data class CoreVoiceSlice(
+        val voiceState: VoiceState,
+        val partialTranscript: String,
+        val audioLevel: Float,
+        val messages: List<ConversationMessage>,
+        val pendingConfirmation: PendingConfirmation?
+    )
+
+    private data class MetaSlice(
+        val pendingFollowUp: PendingFollowUp?,
+        val showHelpSheet: Boolean,
+        val settings: EchoSettings,
+        val availableVoices: List<Voice>
+    )
+
+    private data class DataSlice(
+        val notes: List<NoteEntity>,
+        val routines: List<RoutineEntity>,
+        val history: List<HistoryEntity>,
+        val reminders: List<ReminderEntity>
+    )
+
+    private data class DictationSlice(
+        val isDictating: Boolean,
+        val dictationText: String,
+        val dictationPartial: String,
+        val pendingOpenNotesDictation: Boolean
+    )
+
+    private val coreVoiceFlow = combine(
         _voiceState,
         speechAndTts.partialText,
         speechAndTts.audioLevel,
         _messages,
         _pendingConfirmation,
+        ::CoreVoiceSlice
+    )
+
+    private val metaFlow = combine(
         _pendingFollowUp,
         _showHelpSheet,
         settingsRepository.settingsFlow,
+        speechAndTts.availableVoices,
+        ::MetaSlice
+    )
+
+    private val dataFlow = combine(
         noteDao.observeAll(),
         routineDao.observeAll(),
         historyDao.observeRecent(),
         reminderDao.observeAll(),
-        speechAndTts.availableVoices,
+        ::DataSlice
+    )
+
+    private val dictationFlow = combine(
         speechAndTts.isDictating,
         _dictationText,
         _dictationPartial,
-        _pendingOpenNotesDictation
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
+        _pendingOpenNotesDictation,
+        ::DictationSlice
+    )
+
+    val uiState: StateFlow<EchoUiState> = combine(
+        coreVoiceFlow,
+        metaFlow,
+        dataFlow,
+        dictationFlow
+    ) { core, meta, data, dict ->
         EchoUiState(
-            voiceState = values[0] as VoiceState,
-            partialTranscript = values[1] as String,
-            audioLevel = values[2] as Float,
-            messages = values[3] as List<ConversationMessage>,
-            pendingConfirmation = values[4] as PendingConfirmation?,
-            pendingFollowUp = values[5] as PendingFollowUp?,
-            showHelpSheet = values[6] as Boolean,
-            settings = values[7] as EchoSettings,
-            notes = values[8] as List<NoteEntity>,
-            routines = values[9] as List<RoutineEntity>,
-            history = values[10] as List<HistoryEntity>,
-            reminders = values[11] as List<ReminderEntity>,
-            availableVoices = values[12] as List<Voice>,
-            isDictating = values[13] as Boolean,
-            dictationText = values[14] as String,
-            dictationPartial = values[15] as String,
-            pendingOpenNotesDictation = values[16] as Boolean
+            voiceState = core.voiceState,
+            partialTranscript = core.partialTranscript,
+            audioLevel = core.audioLevel,
+            messages = core.messages,
+            pendingConfirmation = core.pendingConfirmation,
+            pendingFollowUp = meta.pendingFollowUp,
+            showHelpSheet = meta.showHelpSheet,
+            settings = meta.settings,
+            notes = data.notes,
+            routines = data.routines,
+            history = data.history,
+            reminders = data.reminders,
+            availableVoices = meta.availableVoices,
+            isDictating = dict.isDictating,
+            dictationText = dict.dictationText,
+            dictationPartial = dict.dictationPartial,
+            pendingOpenNotesDictation = dict.pendingOpenNotesDictation
         )
     }.stateIn(
         scope = viewModelScope,

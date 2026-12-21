@@ -118,7 +118,45 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Run Android unit tests
-        run: gradle testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest --stacktrace --console=plain 2>&1 | tee /tmp/gradle-test.log
+
+      - name: Publish failure details to summary
+        if: failure()
+        run: |
+          echo "### Gradle / Test Failure Details" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f /tmp/gradle-test.log ]; then
+            grep -E '^(e: |> Task .*FAILED|FAILURE:|Caused by:|.*Test.*FAILED|.*AssertionError|.*Exception)' /tmp/gradle-test.log > /tmp/gradle-errors.txt || true
+            if [ -s /tmp/gradle-errors.txt ]; then
+              tail -n 80 /tmp/gradle-errors.txt >> "$GITHUB_STEP_SUMMARY"
+            else
+              tail -n 60 /tmp/gradle-test.log >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "No /tmp/gradle-test.log found." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+              tree = ET.parse(path)
+              for tc in tree.findall(".//testcase"):
+                  for tag in ("failure", "error"):
+                      el = tc.find(tag)
+                      if el is not None:
+                          print(f"\n**{tc.attrib.get('classname')}.{tc.attrib.get('name')}** ({tag})")
+                          print("```text")
+                          print((el.attrib.get("message") or "").strip())
+                          body = (el.text or "").strip().splitlines()[:12]
+                          if body:
+                              print("\n".join(body))
+                          print("```")
+          PY
+          fi
 
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
