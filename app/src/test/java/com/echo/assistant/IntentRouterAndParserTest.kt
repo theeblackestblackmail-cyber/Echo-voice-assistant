@@ -19,6 +19,7 @@ import com.echo.assistant.domain.model.FuzzyMatcher
 import com.echo.assistant.domain.model.RichCard
 import com.echo.assistant.domain.model.SkillContext
 import com.echo.assistant.domain.parser.IntentRouter
+import com.echo.assistant.domain.parser.MultilingualTranslator
 import com.echo.assistant.domain.skill.AlarmsTimersSkill
 import com.echo.assistant.domain.skill.CallsMessagesSkill
 import com.echo.assistant.domain.skill.KnowledgeMathSkill
@@ -46,6 +47,7 @@ class IntentRouterAndParserTest {
     private lateinit var noteDao: NoteDao
     private lateinit var routineDao: RoutineDao
     private lateinit var smartModeClient: SmartModeClient
+    private lateinit var multilingualTranslator: MultilingualTranslator
     private lateinit var router: IntentRouter
 
     private val defaultSkillContext = SkillContext(
@@ -64,18 +66,20 @@ class IntentRouterAndParserTest {
         noteDao = mockk(relaxed = true)
         routineDao = mockk(relaxed = true)
         smartModeClient = mockk(relaxed = true)
+        multilingualTranslator = mockk(relaxed = true)
 
         coEvery { routineDao.getAllSync() } returns emptyList()
+        coEvery { multilingualTranslator.translateToEnglish(any(), any()) } returns null
 
         val skills: Set<EchoSkill> = setOf(
             CallsMessagesSkill(contactsHelper),
             AlarmsTimersSkill(context),
             NotesListsSkill(noteDao),
-            KnowledgeMathSkill(publicApi, mediaGeoHelper),
+            KnowledgeMathSkill(publicApi, mediaGeoHelper, multilingualTranslator),
             PhoneControlsSkill(systemHelper),
             SmartExtrasSkill(publicApi, mediaGeoHelper, systemHelper)
         )
-        router = IntentRouter(skills, routineDao, smartModeClient)
+        router = IntentRouter(skills, routineDao, smartModeClient, multilingualTranslator)
     }
 
     @Test
@@ -176,7 +180,29 @@ class IntentRouterAndParserTest {
         )
         val res = router.route("Good morning", defaultSkillContext)
         assertTrue(res.success)
-        assertTrue(res.displayText.contains("Routine: good morning"))
+        assertTrue(res.displayText.contains("Custom Command: Morning"))
+    }
+
+    @Test
+    fun `dictation and wave commands open Notes live transcription`() = runTest {
+        val res = router.route("Open notes and start dictating", defaultSkillContext)
+        assertTrue(res.success)
+        assertTrue(res.openNotesDictation)
+
+        val wave = router.route("Open wave and transcribe", defaultSkillContext)
+        assertTrue(wave.success)
+        assertTrue(wave.openNotesDictation)
+    }
+
+    @Test
+    fun `open phone app and search contact and call dials directly`() = runTest {
+        every { contactsHelper.hasPermission(Manifest.permission.READ_CONTACTS) } returns true
+        every { contactsHelper.findContact("Enoch") } returns DeviceContact(9L, "Enoch", "555-0188")
+        every { contactsHelper.placeCall("555-0188") } returns true
+
+        val res = router.route("Open the phone app and search Enoch and call him", defaultSkillContext)
+        assertTrue(res.success)
+        assertTrue(res.spokenText.contains("Calling Enoch"))
     }
 
     @Test

@@ -42,8 +42,8 @@ class IntentRouter @Inject constructor(
         val translatedEnglish = if (context.autoTranslateCommands) {
             runCatching { translator.translateToEnglish(cleaned, context.speechLanguageTag) }.getOrNull()
         } else null
-        val effectiveText = translatedEnglish ?: cleaned
-        val translationLabel = translatedEnglish?.takeIf { !it.equals(cleaned, ignoreCase = true) }
+        val effectiveText = translatedEnglish?.takeIf { it.isNotBlank() } ?: cleaned
+        val translationLabel = translatedEnglish?.takeIf { it.isNotBlank() && !it.equals(cleaned, ignoreCase = true) }
 
         // 1. Handle pending risky action confirmation
         if (pendingConfirmation != null) {
