@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.echo.assistant.MainActivity
@@ -19,6 +20,7 @@ import com.echo.assistant.R
 import com.echo.assistant.data.device.DeviceSystemHelper
 import com.echo.assistant.data.repository.SettingsRepository
 import com.echo.assistant.voice.OwnerVoiceProfileManager
+import com.echo.assistant.voice.WakeWordModelManager
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +40,8 @@ import javax.inject.Inject
 
 /**
  * Battery-friendly offline wake-word foreground service using Vosk.
- * Runs on any Android 9–17 device and includes owner voice-lock verification
+ * Runs on any Android 9–17 device and includes owner voice-lock verification,
+ * mic contention coordination with MainActivity, heads-up wake alert fallback,
  * plus compact Wave notification controls (Ask, Transcribe, Turn Off).
  */
 @AndroidEntryPoint
@@ -54,14 +57,42 @@ class WakeWordService : Service(), RecognitionListener {
     private var monitorJob: Job? = null
     private var wakePhrase = "hey echo"
     private var ownerVoiceOnly = true
+    @Volatile private var pausedForForegroundMic = false
+    @Volatile private var explicitForegroundHold = false
+    @Volatile private var lastTriggerAtMillis = 0L
+    private var autoResumeJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            scope.launch { runCatching { settingsRepository.update { it.copy(wakeWordEnabled = false) } } }
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                scope.launch { runCatching { settingsRepository.update { it.copy(wakeWordEnabled = false) } } }
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_PAUSE_MIC -> {
+                if (!isRunning) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                autoResumeJob?.cancel()
+                explicitForegroundHold = true
+                pausedForForegroundMic = true
+                runCatching { speechService?.setPause(true) }
+                return START_STICKY
+            }
+            ACTION_RESUME_MIC -> {
+                if (!isRunning) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                autoResumeJob?.cancel()
+                explicitForegroundHold = false
+                pausedForForegroundMic = false
+                runCatching { speechService?.setPause(false) }
+                return START_STICKY
+            }
         }
 
         // Check microphone permission BEFORE startForeground(MICROPHONE) to avoid SecurityException on Android 14+
@@ -74,8 +105,8 @@ class WakeWordService : Service(), RecognitionListener {
         }
 
         isRunning = true
-        createNotificationChannel()
-        val notification = buildNotification("Listening offline for \"Hey Echo\"")
+        createNotificationChannels()
+        val notification = buildNotification("Starting offline wake-word engine…")
         val startedFg = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(
@@ -99,37 +130,62 @@ class WakeWordService : Service(), RecognitionListener {
         return START_STICKY
     }
 
+    private fun releaseEngine() {
+        runCatching {
+            speechService?.stop()
+            speechService?.shutdown()
+            model?.close()
+        }
+        speechService = null
+        model = null
+    }
+
     private fun startWakeEngine() {
         monitorJob?.cancel()
         monitorJob = scope.launch {
+            releaseEngine()
+
             val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return@launch
-            wakePhrase = "hey ${settings.assistantName.lowercase()}"
+            val assistantName = settings.assistantName.trim().ifBlank { "Echo" }
+            wakePhrase = "hey ${assistantName.lowercase()}"
             ownerVoiceOnly = settings.ownerVoiceOnly && runCatching { voiceProfileManager.isEnrolled() }.getOrDefault(false)
 
-            val modelDir = File(filesDir, "vosk-model-small-en-us")
-            if (!modelDir.exists()) {
-                val voiceNote = if (ownerVoiceOnly) " (Owner Voice Lock ready)" else ""
-                updateNotification("Standby$voiceNote · Ready for Wave & wake commands.")
+            val modelDir = File(filesDir, WakeWordModelManager.MODEL_DIR_NAME)
+            if (!WakeWordModelManager.isInstalledIn(filesDir)) {
+                updateNotification("Wake model not downloaded · Open Settings → Background & Wave")
                 return@launch
             }
 
             runCatching {
-                model = Model(modelDir.absolutePath)
-                val grammar = "[\"hey ${settings.assistantName.lowercase()}\", \"hey echo\", \"[unk]\"]"
-                val recognizer = Recognizer(model, 16000.0f, grammar)
-                speechService = SpeechService(recognizer, 16000.0f).apply {
-                    startListening(this@WakeWordService)
+                val loadedModel = Model(modelDir.absolutePath)
+                model = loadedModel
+                val grammarEntries = linkedSetOf(wakePhrase, "hey echo", "[unk]")
+                val grammar = grammarEntries.joinToString(prefix = "[", postfix = "]") { entry ->
+                    val safe = entry.replace("\"", "")
+                    "\"$safe\""
                 }
+                val recognizer = Recognizer(loadedModel, 16000.0f, grammar)
+                val service = SpeechService(recognizer, 16000.0f)
+                speechService = service
+                service.startListening(this@WakeWordService)
+                if (pausedForForegroundMic) {
+                    service.setPause(true)
+                }
+
                 val modeTag = if (ownerVoiceOnly) "Owner voice only" else "Any voice"
-                updateNotification("Say \"Hey ${settings.assistantName}\" · $modeTag")
+                updateNotification("Listening for \"Hey $assistantName\" · $modeTag")
 
                 // Gentle duty cycle keeps CPU and battery light on mid-range & budget Android phones
                 if (settings.batteryFriendlyWakeWord) {
                     while (isActive) {
                         delay(45_000L)
-                        runCatching { speechService?.setPause(true) }
-                        delay(350L)
-                        runCatching { speechService?.setPause(false) }
+                        if (!pausedForForegroundMic) {
+                            runCatching { speechService?.setPause(true) }
+                            delay(350L)
+                            if (!pausedForForegroundMic) {
+                                runCatching { speechService?.setPause(false) }
+                            }
+                        }
                     }
                 }
             }.onFailure { err ->
@@ -143,15 +199,68 @@ class WakeWordService : Service(), RecognitionListener {
     override fun onFinalResult(hypothesis: String?) = checkTrigger(hypothesis)
 
     private fun checkTrigger(hypothesis: String?) {
-        if (hypothesis.isNullOrBlank()) return
+        if (pausedForForegroundMic || hypothesis.isNullOrBlank()) return
         val lower = hypothesis.lowercase()
-        if (lower.contains(wakePhrase) || lower.contains("hey echo")) {
-            val launchIntent = Intent(this, MainActivity::class.java).apply {
-                action = MainActivity.ACTION_START_LISTENING
-                putExtra(MainActivity.EXTRA_VERIFY_OWNER_VOICE, ownerVoiceOnly)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (!lower.contains(wakePhrase) && !lower.contains("hey echo")) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastTriggerAtMillis < TRIGGER_COOLDOWN_MS) return
+        lastTriggerAtMillis = now
+
+        // Temporarily yield microphone so MainActivity's SpeechRecognizer can record cleanly
+        pausedForForegroundMic = true
+        runCatching { speechService?.setPause(true) }
+        autoResumeJob?.cancel()
+        autoResumeJob = scope.launch {
+            delay(15_000L)
+            if (!explicitForegroundHold && pausedForForegroundMic) {
+                pausedForForegroundMic = false
+                runCatching { speechService?.setPause(false) }
             }
-            runCatching { startActivity(launchIntent) }
+        }
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_START_LISTENING
+            putExtra(MainActivity.EXTRA_VERIFY_OWNER_VOICE, ownerVoiceOnly)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+
+        val canOverlay = Settings.canDrawOverlays(this)
+        val launchedDirectly = if (canOverlay) {
+            runCatching {
+                startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+
+        if (!launchedDirectly) {
+            postWakeAlertNotification(launchIntent)
+        }
+    }
+
+    private fun postWakeAlertNotification(launchIntent: Intent) {
+        runCatching {
+            val askPi = PendingIntent.getActivity(
+                this,
+                10,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val alert = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_echo_mic)
+                .setContentTitle("Echo heard you")
+                .setContentText("Tap to speak your command.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setAutoCancel(true)
+                .setTimeoutAfter(12_000L)
+                .setContentIntent(askPi)
+                .setFullScreenIntent(askPi, true)
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(ALERT_NOTIFICATION_ID, alert)
         }
     }
 
@@ -161,10 +270,10 @@ class WakeWordService : Service(), RecognitionListener {
 
     override fun onTimeout() {}
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         runCatching {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
+            val ongoingChannel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.channel_wake_word_name),
                 NotificationManager.IMPORTANCE_LOW
@@ -172,7 +281,16 @@ class WakeWordService : Service(), RecognitionListener {
                 description = getString(R.string.channel_wake_word_desc)
                 setShowBadge(false)
             }
-            nm.createNotificationChannel(channel)
+            val alertChannel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "Wake Word Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts when \"Hey Echo\" wakes the assistant while Echo is in the background."
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(ongoingChannel)
+            nm.createNotificationChannel(alertChannel)
         }
     }
 
@@ -217,12 +335,9 @@ class WakeWordService : Service(), RecognitionListener {
 
     override fun onDestroy() {
         isRunning = false
+        autoResumeJob?.cancel()
         monitorJob?.cancel()
-        runCatching {
-            speechService?.stop()
-            speechService?.shutdown()
-            model?.close()
-        }
+        releaseEngine()
         scope.cancel()
         super.onDestroy()
     }
@@ -233,7 +348,33 @@ class WakeWordService : Service(), RecognitionListener {
             private set
 
         const val CHANNEL_ID = "echo_wake_word_channel"
+        const val ALERT_CHANNEL_ID = "echo_wake_alerts_channel"
         const val NOTIFICATION_ID = 1001
+        const val ALERT_NOTIFICATION_ID = 1002
         const val ACTION_STOP = "com.echo.assistant.STOP_WAKE_WORD"
+        const val ACTION_PAUSE_MIC = "com.echo.assistant.PAUSE_WAKE_MIC"
+        const val ACTION_RESUME_MIC = "com.echo.assistant.RESUME_WAKE_MIC"
+        const val ACTION_RELOAD_MODEL = "com.echo.assistant.RELOAD_WAKE_MODEL"
+        private const val TRIGGER_COOLDOWN_MS = 3_000L
+
+        fun setPausedForForegroundMic(context: Context, paused: Boolean) {
+            if (!isRunning) return
+            runCatching {
+                val intent = Intent(context, WakeWordService::class.java).apply {
+                    action = if (paused) ACTION_PAUSE_MIC else ACTION_RESUME_MIC
+                }
+                context.startService(intent)
+            }
+        }
+
+        fun reloadModel(context: Context) {
+            if (!isRunning) return
+            runCatching {
+                val intent = Intent(context, WakeWordService::class.java).apply {
+                    action = ACTION_RELOAD_MODEL
+                }
+                ContextCompat.startForegroundService(context, intent)
+            }
+        }
     }
 }

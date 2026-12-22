@@ -1,7 +1,9 @@
 package com.echo.assistant.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.speech.tts.Voice
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -33,6 +35,8 @@ import com.echo.assistant.service.FloatingOrbService
 import com.echo.assistant.service.WakeWordService
 import com.echo.assistant.voice.OwnerVoiceProfileManager
 import com.echo.assistant.voice.SpeechAndTtsManager
+import com.echo.assistant.voice.WakeWordModelManager
+import com.echo.assistant.voice.WakeWordModelState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
@@ -63,7 +67,8 @@ data class EchoUiState(
     val isDictating: Boolean = false,
     val dictationText: String = "",
     val dictationPartial: String = "",
-    val pendingOpenNotesDictation: Boolean = false
+    val pendingOpenNotesDictation: Boolean = false,
+    val wakeWordModelState: WakeWordModelState = WakeWordModelState.NotDownloaded
 )
 
 @HiltViewModel
@@ -73,6 +78,7 @@ class EchoViewModel @Inject constructor(
     private val multilingualTranslator: MultilingualTranslator,
     private val speechAndTts: SpeechAndTtsManager,
     private val voiceProfileManager: OwnerVoiceProfileManager,
+    private val wakeWordModelManager: WakeWordModelManager,
     private val settingsRepository: SettingsRepository,
     private val noteDao: NoteDao,
     private val routineDao: RoutineDao,
@@ -119,7 +125,8 @@ class EchoViewModel @Inject constructor(
         val isDictating: Boolean,
         val dictationText: String,
         val dictationPartial: String,
-        val pendingOpenNotesDictation: Boolean
+        val pendingOpenNotesDictation: Boolean,
+        val wakeWordModelState: WakeWordModelState
     )
 
     private val coreVoiceFlow = combine(
@@ -152,6 +159,7 @@ class EchoViewModel @Inject constructor(
         _dictationText,
         _dictationPartial,
         _pendingOpenNotesDictation,
+        wakeWordModelManager.modelState,
         ::DictationSlice
     )
 
@@ -178,7 +186,8 @@ class EchoViewModel @Inject constructor(
             isDictating = dict.isDictating,
             dictationText = dict.dictationText,
             dictationPartial = dict.dictationPartial,
-            pendingOpenNotesDictation = dict.pendingOpenNotesDictation
+            pendingOpenNotesDictation = dict.pendingOpenNotesDictation,
+            wakeWordModelState = dict.wakeWordModelState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -199,6 +208,9 @@ class EchoViewModel @Inject constructor(
                     _voiceState.value = VoiceState.SPEAKING
                 } else if (_voiceState.value == VoiceState.SPEAKING) {
                     _voiceState.value = VoiceState.IDLE
+                    if (!speechAndTts.isDictating.value) {
+                        WakeWordService.setPausedForForegroundMic(appContext, false)
+                    }
                 }
             }
         }
@@ -231,6 +243,7 @@ class EchoViewModel @Inject constructor(
 
     fun startListening() {
         val settings = uiState.value.settings
+        WakeWordService.setPausedForForegroundMic(appContext, true)
         speechAndTts.stopSpeaking()
         if (settings.soundFeedbackEnabled) speechAndTts.playTone(start = true)
         _voiceState.value = VoiceState.LISTENING
@@ -243,6 +256,9 @@ class EchoViewModel @Inject constructor(
             },
             onError = { errMsg ->
                 _voiceState.value = VoiceState.IDLE
+                if (!speechAndTts.isDictating.value) {
+                    WakeWordService.setPausedForForegroundMic(appContext, false)
+                }
                 appendAssistantMessage(errMsg, isError = true)
             }
         )
@@ -251,6 +267,9 @@ class EchoViewModel @Inject constructor(
     fun stopListening() {
         speechAndTts.stopListening()
         _voiceState.value = VoiceState.IDLE
+        if (!speechAndTts.isDictating.value) {
+            WakeWordService.setPausedForForegroundMic(appContext, false)
+        }
     }
 
     fun submitCommand(text: String) {
@@ -327,6 +346,9 @@ class EchoViewModel @Inject constructor(
             delay(400)
             if (!speechAndTts.isSpeaking.value) {
                 _voiceState.value = VoiceState.IDLE
+                if (!speechAndTts.isDictating.value) {
+                    WakeWordService.setPausedForForegroundMic(appContext, false)
+                }
             }
         }
     }
@@ -393,13 +415,47 @@ class EchoViewModel @Inject constructor(
         }
     }
 
+    private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
     fun setWakeWordEnabled(enabled: Boolean) {
         updateSettings { it.copy(wakeWordEnabled = enabled) }
         val intent = Intent(appContext, WakeWordService::class.java)
         if (enabled) {
-            ContextCompat.startForegroundService(appContext, intent)
+            if (hasMicPermission()) {
+                runCatching { ContextCompat.startForegroundService(appContext, intent) }
+            }
         } else {
-            appContext.stopService(intent)
+            runCatching { appContext.stopService(intent) }
+        }
+    }
+
+    fun downloadWakeWordModel() {
+        wakeWordModelManager.startDownload {
+            if (uiState.value.settings.wakeWordEnabled && hasMicPermission()) {
+                if (WakeWordService.isRunning) {
+                    WakeWordService.reloadModel(appContext)
+                } else {
+                    runCatching {
+                        ContextCompat.startForegroundService(
+                            appContext,
+                            Intent(appContext, WakeWordService::class.java)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelWakeWordModelDownload() {
+        wakeWordModelManager.cancelDownload()
+    }
+
+    fun deleteWakeWordModel() {
+        wakeWordModelManager.deleteModel()
+        if (WakeWordService.isRunning) {
+            WakeWordService.reloadModel(appContext)
         }
     }
 
@@ -465,6 +521,7 @@ class EchoViewModel @Inject constructor(
 
     fun startNotesDictation() {
         val lang = uiState.value.settings.languageTag
+        WakeWordService.setPausedForForegroundMic(appContext, true)
         _voiceState.value = VoiceState.IDLE
         speechAndTts.startDictation(
             languageTag = lang,
@@ -484,6 +541,9 @@ class EchoViewModel @Inject constructor(
     fun stopNotesDictation() {
         speechAndTts.stopDictation()
         _dictationPartial.value = ""
+        if (_voiceState.value == VoiceState.IDLE) {
+            WakeWordService.setPausedForForegroundMic(appContext, false)
+        }
     }
 
     fun updateDictationText(text: String) {

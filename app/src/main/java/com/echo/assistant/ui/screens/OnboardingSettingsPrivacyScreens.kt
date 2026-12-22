@@ -37,6 +37,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -49,6 +51,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -80,6 +83,7 @@ import com.echo.assistant.ui.EchoUiState
 import com.echo.assistant.ui.EchoViewModel
 import com.echo.assistant.ui.components.AccentColorWheel
 import com.echo.assistant.ui.theme.parseHexColor
+import com.echo.assistant.voice.WakeWordModelState
 import kotlinx.coroutines.launch
 
 @Composable
@@ -123,6 +127,12 @@ fun OnboardingScreen(
     ) { granted ->
         if (granted) startSampleCapture()
         else statusMessage = "Microphone permission is needed to train your voice."
+    }
+
+    val onboardingWakeMicLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.setWakeWordEnabled(true)
     }
 
     val keyPermissions = remember {
@@ -265,9 +275,15 @@ fun OnboardingScreen(
                             )
                             ToggleRow(
                                 title = "Background Wake Word",
-                                subtitle = "Listen offline for \"Hey ${state.settings.assistantName}\".",
+                                subtitle = "Listen offline for \"Hey ${state.settings.assistantName}\". Download the ~40 MB model in Settings → Background & Wave.",
                                 checked = state.settings.wakeWordEnabled,
-                                onCheckedChange = { viewModel.setWakeWordEnabled(it) }
+                                onCheckedChange = { enabled ->
+                                    if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                        onboardingWakeMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else {
+                                        viewModel.setWakeWordEnabled(enabled)
+                                    }
+                                }
                             )
                             ToggleRow(
                                 title = "Wave Floating Bar",
@@ -373,6 +389,14 @@ fun SettingsScreen(
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    val wakeMicLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.setWakeWordEnabled(true)
+        }
+    }
 
     val isDarkMode = settings.themePreference == ThemePreference.DARK
 
@@ -522,8 +546,165 @@ fun SettingsScreen(
                     title = "Offline \"Hey ${settings.assistantName}\" Wake Word",
                     subtitle = "Toggle ON/OFF anytime from the Quick Settings panel.",
                     checked = settings.wakeWordEnabled,
-                    onCheckedChange = { viewModel.setWakeWordEnabled(it) }
+                    onCheckedChange = { enabled ->
+                        if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            wakeMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            viewModel.setWakeWordEnabled(enabled)
+                        }
+                    }
                 )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                )
+
+                Text(
+                    "Offline Wake-Word Model",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(4.dp))
+
+                when (val modelState = state.wakeWordModelState) {
+                    is WakeWordModelState.NotDownloaded -> {
+                        Text(
+                            "Download the ~40 MB English model (Apache 2.0) once so \"Hey ${settings.assistantName}\" works completely offline.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { viewModel.downloadWakeWordModel() }) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download Model (~40 MB)")
+                        }
+                    }
+                    is WakeWordModelState.Downloading -> {
+                        Text(
+                            "Downloading… ${modelState.progressPercent}% (${"%.1f".format(modelState.downloadedMb)} / ${"%.1f".format(modelState.totalMb)} MB)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { modelState.progressPercent / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = { viewModel.cancelWakeWordModelDownload() }) {
+                            Text("Cancel")
+                        }
+                    }
+                    is WakeWordModelState.Extracting -> {
+                        Text(
+                            "Extracting and verifying model…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    is WakeWordModelState.Ready -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Ready offline (${"%.1f".format(modelState.sizeMb)} MB)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            TextButton(onClick = { viewModel.deleteWakeWordModel() }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Delete")
+                            }
+                        }
+                    }
+                    is WakeWordModelState.Error -> {
+                        Text(
+                            modelState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { viewModel.downloadWakeWordModel() }) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Retry Download")
+                        }
+                    }
+                }
+
+                if (settings.wakeWordEnabled) {
+                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                    val ignoringBattery = pm.isIgnoringBatteryOptimizations(context.packageName)
+                    val canOverlay = Settings.canDrawOverlays(context)
+                    if (!hasMic || !ignoringBattery || !canOverlay) {
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Wake-Word Checklist",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (!hasMic) {
+                            WakeChecklistRow(
+                                label = "Microphone permission needed",
+                                actionLabel = "Grant",
+                                onClick = { wakeMicLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                            )
+                        }
+                        if (!ignoringBattery) {
+                            WakeChecklistRow(
+                                label = "Allow unrestricted battery usage",
+                                actionLabel = "Configure",
+                                onClick = {
+                                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            )
+                        }
+                        if (!canOverlay) {
+                            WakeChecklistRow(
+                                label = "Display over other apps (for instant screen wake)",
+                                actionLabel = "Allow",
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                )
+
                 ToggleRow(
                     title = "Battery-Friendly Duty Cycle",
                     subtitle = "Optimizes CPU wakeups on mid-range & budget Android phones.",
@@ -790,6 +971,31 @@ private fun SettingsCard(
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
             content()
+        }
+    }
+}
+
+@Composable
+private fun WakeChecklistRow(
+    label: String,
+    actionLabel: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        TextButton(onClick = onClick) {
+            Text(actionLabel)
         }
     }
 }
